@@ -2,10 +2,12 @@
 
 import pytest
 
+
 from src.document_security.AES import (
     bytes_to_state,
     state_to_bytes,
     add_round_key,
+    sub_bytes,
 )
 
 
@@ -71,3 +73,16 @@ def test_add_round_key_known_result():
     expected = bytes.fromhex("00102030405060708090a0b0c0d0e0f0")
 
     assert state_to_bytes(result) == expected      
+
+
+# Checks SubBytes against the first-round AES example in NIST FIPS 197.
+def test_sub_bytes_known_result():
+    state = bytes_to_state(
+        bytes.fromhex("00102030405060708090a0b0c0d0e0f0")
+    )
+
+    result = sub_bytes(state)
+
+    expected = bytes.fromhex("63cab7040953d051cd60e0e7ba70e18c")
+
+    assert state_to_bytes(result) == expected
