@@ -1,5 +1,6 @@
-"""AES-128 block encryption.The AES state is filled column by column.
-"""
+#AES-128 block encryption.The AES state is filled column by column.
+# Converts a 16-byte block into the AES 4x4 state using column-major ordering; rejects any other block length.
+
 def bytes_to_state(block: bytes) -> list[list[int]]:
     """Convert a 16-byte block into an AES state."""
     if len(block) != 16:
@@ -17,3 +18,16 @@ def bytes_to_state(block: bytes) -> list[list[int]]:
         state.append(current_row)
 
     return state
+
+def state_to_bytes(state: list[list[int]]) -> bytes:
+    # Converts a 4x4 AES state back to bytes in column-major order.
+    if len(state) != 4 or any(len(row) != 4 for row in state):
+        raise ValueError("AES state must have exactly 4 rows and 4 columns")
+
+    output = []
+
+    for column in range(4):
+        for row in range(4):
+            output.append(state[row][column])
+
+    return bytes(output)
