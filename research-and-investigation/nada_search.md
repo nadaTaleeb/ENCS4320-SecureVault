@@ -254,7 +254,7 @@ to implement and test correctly.
 | Memory-hard? | No | No by modern standards | Yes, configurable | Yes, configurable | Only if deliberately designed |
 | GPU/ASIC resistance | Lower | Moderate | Strong | Strong | Depends entirely on design |
 | Main tunable parameters | Iterations | Cost factor | N, r, p | Memory, time, parallelism | Defined by our design |
-| Standard / documented reference | RFC 8018 [1], NIST SP 800-132 [2] | Original 1999 paper [3] | RFC 7914 [4] | RFC 9106 [5] | No independent standard |
+| Standard / documented reference | RFC 8018 [1], NIST SP 800-132 [2] | Original 1999 paper [3] | RFC 7914 [4] | RFC 9106  | No independent standard |
 | Implementation difficulty | Low | Moderate–High | High | Highest | Variable |
 | Overlaps our course material? | Yes, especially hash/HMAC concepts | Limited; requires Blowfish | Partial | Limited; requires BLAKE2b and Argon2 logic | Yes, by definition |
 | Reference testing available? | Yes | Yes | Yes | Yes | No independent vectors for our complete custom construction |
@@ -366,9 +366,6 @@ during our team design decision.
 
 ## Sources
 
-The following references are used for details that are not fully
-covered by our own course material.
-
 [1] RFC 8018, *PKCS #5: Password-Based Cryptography Specification,
 Version 2.1*. Defines PBKDF2.  
 Accessed: 10 September 2026.
@@ -386,12 +383,8 @@ Functions*, BSDCan 2009; see also RFC 7914, *The scrypt Password-Based
 Key Derivation Function*.  
 Accessed: 11 September 2026.
 
-[5] Biryukov, A., Dinu, D., and Khovratovich, D., *Argon2: the
-Memory-Hard Function for Password Hashing and Other Applications*;
-see also RFC 9106, *Argon2 Memory-Hard Function for Password Hashing
-and Proof-of-Work Applications*.  
-Accessed: 11 September 2026.
 ---
+
 ## Topic 2 — Login Behavior and Failure Handling
 
 **What to investigate:** how a login attempt should behave so that a
@@ -473,9 +466,6 @@ identifies, not a single "winner."
 
 
 ## Sources
-
-The following references are used for details that are not fully
-covered by our own course material.
 
 [1] OWASP, *Authentication Cheat Sheet*. Provides guidance on generic
 authentication error messages and consistent login-response behavior
@@ -811,9 +801,6 @@ verification in the final Retrieve/Verify flow.
 
 ---
 ## Sources
-
-The following references are used for details that are not fully
-covered by our own course material.
 
 [1] Needham, R. and Schroeder, M., *Using Encryption for Authentication
 in Large Networks of Computers*, Communications of the ACM, 1978.
