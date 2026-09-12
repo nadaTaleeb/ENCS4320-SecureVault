@@ -2,8 +2,11 @@
 
 import pytest
 
-from src.document_security.AES import bytes_to_state, state_to_bytes
-
+from src.document_security.AES import (
+    bytes_to_state,
+    state_to_bytes,
+    add_round_key,
+)
 
 
 def test_bytes_to_state_layout():
@@ -53,3 +56,18 @@ def test_state_conversion_round_trip():
 def test_state_to_bytes_rejects_wrong_shape(state):
     with pytest.raises(ValueError):
         state_to_bytes(state)
+
+# Checks AddRoundKey against a known AES example.
+def test_add_round_key_known_result():
+    state = bytes_to_state(
+        bytes.fromhex("00112233445566778899aabbccddeeff")
+    )
+    round_key = bytes_to_state(
+        bytes.fromhex("000102030405060708090a0b0c0d0e0f")
+    )
+
+    result = add_round_key(state, round_key)
+
+    expected = bytes.fromhex("00102030405060708090a0b0c0d0e0f0")
+
+    assert state_to_bytes(result) == expected      

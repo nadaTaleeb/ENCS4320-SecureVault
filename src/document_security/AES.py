@@ -31,3 +31,21 @@ def state_to_bytes(state: list[list[int]]) -> bytes:
             output.append(state[row][column])
 
     return bytes(output)
+
+def add_round_key(
+    state: list[list[int]],
+    round_key: list[list[int]]
+) -> list[list[int]]:
+    # XORs each state byte with the corresponding round-key byte.
+    result = []
+
+    for row in range(4):
+        current_row = []
+
+        for column in range(4):
+            value = state[row][column] ^ round_key[row][column]
+            current_row.append(value)
+
+        result.append(current_row)
+
+    return result
