@@ -493,7 +493,9 @@ RSA, DSS, and Other Systems*, Advances in Cryptology — CRYPTO '96.
 Explains how secret-dependent execution time can leak information and
 be exploited through timing attacks.
 Accessed: 10 September 2026
+
 ---
+
 ## Topic 3 — Freshness and Anti-Replay
 
 **What to investigate:** how the system detects and rejects a document
