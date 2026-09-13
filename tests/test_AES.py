@@ -9,6 +9,7 @@ from src.document_security.AES import (
     add_round_key,
     sub_bytes,
     shift_rows,
+    xtime,
 )
 
 def test_bytes_to_state_layout():
@@ -98,3 +99,14 @@ def test_shift_rows_known_result():
     expected = bytes.fromhex("6353e08c0960e104cd70b751bacad0e7")
 
     assert state_to_bytes(result) == expected
+
+    # Tests AES multiplication by 0x02, including reduction and boundary values.
+@pytest.mark.parametrize("value, expected", [
+    (0x57, 0xAE),
+    (0x83, 0x1D),
+    (0x00, 0x00),
+    (0x80, 0x1B),
+    (0xFF, 0xE5),
+])
+def test_xtime_known_results(value, expected):
+    assert xtime(value) == expected

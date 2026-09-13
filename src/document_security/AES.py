@@ -93,3 +93,10 @@ def shift_rows(state: list[list[int]]) -> list[list[int]]:
         result.append(shifted_row)
 
     return result
+
+def xtime(value: int) -> int:
+    # Multiplies one byte by 0x02 in the AES finite field.
+    if value & 0x80:
+        return ((value << 1) ^ 0x1B) & 0xFF
+
+    return (value << 1) & 0xFF
