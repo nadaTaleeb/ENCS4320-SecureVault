@@ -132,3 +132,15 @@ def rot_word(word: list[int]) -> list[int]:
         raise ValueError("AES word must contain exactly 4 bytes")
 
     return word[1:] + word[:1]
+
+def sub_word(word: list[int]) -> list[int]:
+    # Substitutes each byte of a four-byte AES word using the S-box.
+    if len(word) != 4:
+        raise ValueError("AES word must contain exactly 4 bytes")
+
+    result = []
+
+    for value in word:
+        result.append(S_BOX[value])
+
+    return result

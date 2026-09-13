@@ -12,6 +12,7 @@ from src.document_security.AES import (
     xtime,
     mix_columns,
     rot_word,
+    sub_word,
 )
 
 def test_bytes_to_state_layout():
@@ -136,3 +137,16 @@ def test_rot_word_known_result():
 def test_rot_word_rejects_wrong_length(length):
     with pytest.raises(ValueError):
         rot_word([0] * length)
+
+
+        # Tests SubWord substitution and rejection of invalid word lengths.
+def test_sub_word_known_result():
+    word = [0xCF, 0x4F, 0x3C, 0x09]
+
+    assert sub_word(word) == [0x8A, 0x84, 0xEB, 0x01]
+
+
+@pytest.mark.parametrize("length", [0, 3, 5])
+def test_sub_word_rejects_wrong_length(length):
+    with pytest.raises(ValueError):
+        sub_word([0] * length)
