@@ -11,6 +11,7 @@ from src.document_security.AES import (
     shift_rows,
     xtime,
     mix_columns,
+    rot_word,
 )
 
 def test_bytes_to_state_layout():
@@ -123,3 +124,15 @@ def test_mix_columns_known_result():
     expected = bytes.fromhex("5f72641557f5bc92f7be3b291db9f91a")
 
     assert state_to_bytes(result) == expected
+
+# Tests RotWord's left rotation and rejection of invalid word lengths.
+def test_rot_word_known_result():
+    word = [0x09, 0xCF, 0x4F, 0x3C]
+
+    assert rot_word(word) == [0xCF, 0x4F, 0x3C, 0x09]
+
+
+@pytest.mark.parametrize("length", [0, 3, 5])
+def test_rot_word_rejects_wrong_length(length):
+    with pytest.raises(ValueError):
+        rot_word([0] * length)
