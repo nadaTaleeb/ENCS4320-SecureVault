@@ -26,8 +26,8 @@ This module is responsible for:
 - x Research and algorithm selection completed.
 - x AES-128-GCM parameters selected.
 - x Metadata protection design completed.
-- Programming language confirmed.
--  AES implementation started.
+- x Programming language confirmed.
+- x AES implementation started.
 - AES-GCM implementation completed.
 - Protected-object format implemented.
 -  Unit and tampering tests completed.
