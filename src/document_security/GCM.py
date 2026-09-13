@@ -8,8 +8,8 @@ from src.document_security.constants import (
     AES_BLOCK_BYTES,
     AES_KEY_BYTES,
     GCM_NONCE_BYTES,
+    GCM_TAG_BYTES,
 )
-
 
 def generate_nonce() -> bytes:
     # Generate a fresh 96-bit nonce for AES-GCM.
@@ -243,3 +243,201 @@ def gctr(
         )
 
     return bytes(output)
+def build_j0(nonce: bytes) -> bytes:
+    # Build the initial 16-byte GCM block from a 12-byte nonce.
+
+    if len(nonce) != GCM_NONCE_BYTES:
+        raise ValueError(
+            "AES-GCM requires a 12-byte nonce"
+        )
+
+    # For a 96-bit nonce, NIST defines J0 as nonce || 0x00000001.
+    counter_suffix = bytes.fromhex(
+        "00000001"
+    )
+
+    j0 = nonce + counter_suffix
+
+    return j0
+def build_ghash_input(
+    aad: bytes,
+    ciphertext: bytes,
+) -> bytes:
+    # Build the authenticated input required by AES-GCM.
+
+    padded_aad = zero_pad_for_ghash(aad)
+
+    padded_ciphertext = zero_pad_for_ghash(
+        ciphertext
+    )
+
+    # GCM stores both lengths in bits, not bytes.
+    aad_bit_length = len(aad) * 8
+    ciphertext_bit_length = (
+        len(ciphertext) * 8
+    )
+
+    # Each length occupies exactly 8 bytes.
+    aad_length_field = aad_bit_length.to_bytes(
+        8,
+        byteorder="big",
+    )
+
+    ciphertext_length_field = (
+        ciphertext_bit_length.to_bytes(
+            8,
+            byteorder="big",
+        )
+    )
+
+    length_block = (
+        aad_length_field
+        + ciphertext_length_field
+    )
+
+    return (
+        padded_aad
+        + padded_ciphertext
+        + length_block
+    )
+
+def gcm_encrypt(
+    key: bytes,
+    nonce: bytes,
+    plaintext: bytes,
+    aad: bytes = b"",
+) -> tuple[bytes, bytes]:
+    # Encrypt plaintext and produce a 16-byte authentication tag.
+
+    if len(key) != AES_KEY_BYTES:
+        raise ValueError(
+            "AES-GCM requires a 16-byte AES-128 key"
+        )
+
+    if len(nonce) != GCM_NONCE_BYTES:
+        raise ValueError(
+            "AES-GCM requires a 12-byte nonce"
+        )
+
+    # H is produced by encrypting one all-zero block.
+    zero_block = bytes(AES_BLOCK_BYTES)
+
+    hash_subkey = encrypt_block(
+        zero_block,
+        key,
+    )
+
+    # Build J0 from the 12-byte nonce.
+    j0 = build_j0(nonce)
+
+    # Plaintext encryption begins with inc32(J0).
+    first_counter_block = inc32(j0)
+
+    ciphertext = gctr(
+        key,
+        first_counter_block,
+        plaintext,
+    )
+
+    # Authenticate the AAD, ciphertext, and their bit lengths.
+    ghash_input = build_ghash_input(
+        aad,
+        ciphertext,
+    )
+
+    hash_result = ghash(
+        hash_subkey,
+        ghash_input,
+    )
+
+    # Encrypting the GHASH result from J0 produces the tag.
+    full_tag = gctr(
+        key,
+        j0,
+        hash_result,
+    )
+
+    authentication_tag = full_tag[
+        :GCM_TAG_BYTES
+    ]
+
+    return ciphertext, authentication_tag
+
+def gcm_decrypt(
+    key: bytes,
+    nonce: bytes,
+    ciphertext: bytes,
+    authentication_tag: bytes,
+    aad: bytes = b"",
+) -> bytes:
+    # Verify the authentication tag before releasing any plaintext.
+
+    if len(key) != AES_KEY_BYTES:
+        raise ValueError(
+            "AES-GCM requires a 16-byte AES-128 key"
+        )
+
+    if len(nonce) != GCM_NONCE_BYTES:
+        raise ValueError(
+            "AES-GCM requires a 12-byte nonce"
+        )
+
+    if len(authentication_tag) != GCM_TAG_BYTES:
+        raise ValueError(
+            "AES-GCM requires a 16-byte authentication tag"
+        )
+
+    # Produce the GHASH subkey H.
+    zero_block = bytes(AES_BLOCK_BYTES)
+
+    hash_subkey = encrypt_block(
+        zero_block,
+        key,
+    )
+
+    # Rebuild the J0 value used during encryption.
+    j0 = build_j0(nonce)
+
+    # Authenticate the received AAD and ciphertext.
+    ghash_input = build_ghash_input(
+        aad,
+        ciphertext,
+    )
+
+    hash_result = ghash(
+        hash_subkey,
+        ghash_input,
+    )
+
+    # Calculate the expected authentication tag.
+    full_expected_tag = gctr(
+        key,
+        j0,
+        hash_result,
+    )
+
+    expected_tag = full_expected_tag[
+        :GCM_TAG_BYTES
+    ]
+
+    # Compare the received and expected tags safely.
+    tags_match = secrets.compare_digest(
+        authentication_tag,
+        expected_tag,
+    )
+
+    if tags_match is False:
+        raise ValueError(
+            "AES-GCM authentication failed"
+        )
+
+    # Decrypt only after successful authentication.
+    first_counter_block = inc32(j0)
+
+    plaintext = gctr(
+        key,
+        first_counter_block,
+        ciphertext,
+    )
+
+    return plaintext

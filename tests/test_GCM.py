@@ -1,9 +1,12 @@
 import pytest
 
-
 from src.document_security.GCM import (
+    build_ghash_input,
+    build_j0,
     generate_nonce,
     gf_multiply,
+    gcm_decrypt,
+    gcm_encrypt,
     gctr,
     ghash,
     inc32,
@@ -266,4 +269,259 @@ def test_gctr_rejects_invalid_lengths():
             bytes(16),
             bytes(15),
             b"data",
+        )
+
+def test_build_j0_known_result():
+    # A 12-byte nonce must be followed by the fixed value 00000001.
+    nonce = bytes.fromhex(
+        "00112233445566778899aabb"
+    )
+
+    expected_j0 = bytes.fromhex(
+        "00112233445566778899aabb00000001"
+    )
+
+    actual_j0 = build_j0(nonce)
+
+    assert actual_j0 == expected_j0
+    assert len(actual_j0) == 16
+
+
+def test_build_j0_rejects_invalid_nonce_lengths():
+    # Only the selected 12-byte nonce length is accepted.
+    invalid_lengths = [
+        0,
+        11,
+        13,
+    ]
+
+    for invalid_length in invalid_lengths:
+        invalid_nonce = bytes(invalid_length)
+
+        with pytest.raises(ValueError):
+            build_j0(invalid_nonce)
+
+def test_build_ghash_end_input_known_layout():
+    # Verify AAD padding, ciphertext padding, and bit-length fields.
+    aad = bytes.fromhex(
+        "010203"
+    )
+
+    ciphertext = bytes.fromhex(
+        "aabbccddee"
+    )
+
+    expected_result = bytes.fromhex(
+        # AAD followed by thirteen zero bytes.
+        "01020300000000000000000000000000"
+        # Ciphertext followed by eleven zero bytes.
+        "aabbccddee0000000000000000000000"
+        # AAD length is 24 bits.
+        "0000000000000018"
+        # Ciphertext length is 40 bits.
+        "0000000000000028"
+    )
+
+    actual_result = build_ghash_input(
+        aad,
+        ciphertext,
+    )
+
+    assert actual_result == expected_result
+    assert len(actual_result) == 48
+
+def test_gcm_encrypt_empty_plaintext_known_result():
+    # Verify AES-GCM with an empty plaintext and empty AAD.
+    key = bytes(16)
+    nonce = bytes(12)
+
+    expected_ciphertext = b""
+
+    expected_tag = bytes.fromhex(
+        "58e2fccefa7e3061367f1d57a4e7455a"
+    )
+
+    ciphertext, tag = gcm_encrypt(
+        key,
+        nonce,
+        b"",
+        b"",
+    )
+
+    assert ciphertext == expected_ciphertext
+    assert tag == expected_tag
+
+
+def test_gcm_encrypt_one_block_known_result():
+    # Verify AES-GCM with one all-zero plaintext block.
+    key = bytes(16)
+    nonce = bytes(12)
+    plaintext = bytes(16)
+
+    expected_ciphertext = bytes.fromhex(
+        "0388dace60b6a392f328c2b971b2fe78"
+    )
+
+    expected_tag = bytes.fromhex(
+        "ab6e47d42cec13bdf53a67b21257bddf"
+    )
+
+    ciphertext, tag = gcm_encrypt(
+        key,
+        nonce,
+        plaintext,
+        b"",
+    )
+
+    assert ciphertext == expected_ciphertext
+    assert tag == expected_tag
+
+def test_gcm_decrypt_known_result():
+    # Decrypt the known NIST AES-GCM result.
+    key = bytes(16)
+    nonce = bytes(12)
+
+    ciphertext = bytes.fromhex(
+        "0388dace60b6a392f328c2b971b2fe78"
+    )
+
+    authentication_tag = bytes.fromhex(
+        "ab6e47d42cec13bdf53a67b21257bddf"
+    )
+
+    expected_plaintext = bytes(16)
+
+    plaintext = gcm_decrypt(
+        key,
+        nonce,
+        ciphertext,
+        authentication_tag,
+        b"",
+    )
+
+    assert plaintext == expected_plaintext
+
+
+def test_gcm_encrypt_decrypt_round_trip_with_aad():
+    # Encryption followed by authenticated decryption must recover the input.
+    key = bytes.fromhex(
+        "000102030405060708090a0b0c0d0e0f"
+    )
+
+    nonce = bytes.fromhex(
+        "101112131415161718191a1b"
+    )
+
+    plaintext = (
+        b"SecureVault protected document contents."
+    )
+
+    aad = (
+        b"document-id=123;version=1"
+    )
+
+    ciphertext, tag = gcm_encrypt(
+        key,
+        nonce,
+        plaintext,
+        aad,
+    )
+
+    recovered_plaintext = gcm_decrypt(
+        key,
+        nonce,
+        ciphertext,
+        tag,
+        aad,
+    )
+
+    assert recovered_plaintext == plaintext
+
+
+def test_gcm_decrypt_rejects_modified_ciphertext():
+    # Changing one ciphertext bit must cause authentication failure.
+    key = bytes(16)
+    nonce = bytes(12)
+    plaintext = b"Protected document"
+    aad = b"document-id=123"
+
+    ciphertext, tag = gcm_encrypt(
+        key,
+        nonce,
+        plaintext,
+        aad,
+    )
+
+    modified_ciphertext = bytearray(ciphertext)
+    modified_ciphertext[0] ^= 0x01
+
+    with pytest.raises(
+        ValueError,
+        match="authentication failed",
+    ):
+        gcm_decrypt(
+            key,
+            nonce,
+            bytes(modified_ciphertext),
+            tag,
+            aad,
+        )
+
+
+def test_gcm_decrypt_rejects_modified_aad():
+    # Changing authenticated metadata must cause authentication failure.
+    key = bytes(16)
+    nonce = bytes(12)
+    plaintext = b"Protected document"
+    aad = b"document-version=1"
+
+    ciphertext, tag = gcm_encrypt(
+        key,
+        nonce,
+        plaintext,
+        aad,
+    )
+
+    modified_aad = b"document-version=2"
+
+    with pytest.raises(
+        ValueError,
+        match="authentication failed",
+    ):
+        gcm_decrypt(
+            key,
+            nonce,
+            ciphertext,
+            tag,
+            modified_aad,
+        )
+
+
+def test_gcm_decrypt_rejects_modified_tag():
+    # Changing one tag bit must prevent plaintext release.
+    key = bytes(16)
+    nonce = bytes(12)
+    plaintext = b"Protected document"
+    aad = b"document-id=123"
+
+    ciphertext, tag = gcm_encrypt(
+        key,
+        nonce,
+        plaintext,
+        aad,
+    )
+
+    modified_tag = bytearray(tag)
+    modified_tag[0] ^= 0x01
+
+    with pytest.raises(
+        ValueError,
+        match="authentication failed",
+    ):
+        gcm_decrypt(
+            key,
+            nonce,
+            ciphertext,
+            bytes(modified_tag),
+            aad,
         )
