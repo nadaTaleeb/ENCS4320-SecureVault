@@ -19,6 +19,13 @@ S_BOX = (
     0xe1, 0xf8, 0x98, 0x11, 0x69, 0xd9, 0x8e, 0x94, 0x9b, 0x1e, 0x87, 0xe9, 0xce, 0x55, 0x28, 0xdf,
     0x8c, 0xa1, 0x89, 0x0d, 0xbf, 0xe6, 0x42, 0x68, 0x41, 0x99, 0x2d, 0x0f, 0xb0, 0x54, 0xbb, 0x16,
 )
+# AES-128 round constants; index 0 is an unused placeholder.
+RCON = (
+    0x00,
+    0x01, 0x02, 0x04, 0x08, 0x10,
+    0x20, 0x40, 0x80, 0x1B, 0x36,
+)
+
 def bytes_to_state(block: bytes) -> list[list[int]]:
     """Convert a 16-byte block into an AES state."""
     if len(block) != 16:
@@ -144,3 +151,39 @@ def sub_word(word: list[int]) -> list[int]:
         result.append(S_BOX[value])
 
     return result
+
+def expand_key(key: bytes) -> list[list[list[int]]]:
+# Expands a 16-byte AES-128 key into 11 round-key state matrices.
+    if len(key) != 16:
+        raise ValueError("AES-128 requires exactly 16 key bytes")
+
+    words = []
+
+    for start in range(0, 16, 4):
+        words.append(list(key[start:start + 4]))
+
+    for i in range(4, 44):
+        temp = words[i - 1].copy()
+
+        if i % 4 == 0:
+            temp = sub_word(rot_word(temp))
+            temp[0] ^= RCON[i // 4]
+
+        new_word = []
+
+        for j in range(4):
+            new_word.append(words[i - 4][j] ^ temp[j])
+
+        words.append(new_word)
+
+    round_keys = []
+
+    for round_number in range(11):
+        key_bytes = []
+
+        for word in words[4 * round_number:4 * round_number + 4]:
+            key_bytes.extend(word)
+
+        round_keys.append(bytes_to_state(bytes(key_bytes)))
+
+    return round_keys
