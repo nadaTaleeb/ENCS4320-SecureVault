@@ -1,4 +1,3 @@
-# Tests that bytes_to_state produces the correct AES  and raises ValueError for invalid block lengths.
 
 import pytest
 
@@ -16,6 +15,7 @@ from src.document_security.AES import (
     expand_key,
     encrypt_block,
 )
+# Tests that bytes_to_state produces the correct AES  and raises ValueError for invalid block lengths.
 
 def test_bytes_to_state_layout():
     block = bytes(range(16))
