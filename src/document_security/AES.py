@@ -187,3 +187,22 @@ def expand_key(key: bytes) -> list[list[list[int]]]:
         round_keys.append(bytes_to_state(bytes(key_bytes)))
 
     return round_keys
+
+def encrypt_block(block: bytes, key: bytes) -> bytes:
+    # Encrypts one 16-byte block using AES-128 and its 11 round keys.
+    state = bytes_to_state(block)
+    round_keys = expand_key(key)
+
+    state = add_round_key(state, round_keys[0])
+
+    for round_number in range(1, 10):
+        state = sub_bytes(state)
+        state = shift_rows(state)
+        state = mix_columns(state)
+        state = add_round_key(state, round_keys[round_number])
+
+    state = sub_bytes(state)
+    state = shift_rows(state)
+    state = add_round_key(state, round_keys[10])
+
+    return state_to_bytes(state)

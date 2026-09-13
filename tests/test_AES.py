@@ -14,6 +14,7 @@ from src.document_security.AES import (
     rot_word,
     sub_word,
     expand_key,
+    encrypt_block,
 )
 
 def test_bytes_to_state_layout():
@@ -182,3 +183,23 @@ def test_expand_key_known_results():
 def test_expand_key_rejects_wrong_length(length):
     with pytest.raises(ValueError):
         expand_key(bytes(length))
+
+        # Checks AES-128 block encryption against the NIST reference example.
+def test_encrypt_block_known_result():
+    key = bytes.fromhex("000102030405060708090a0b0c0d0e0f")
+    plaintext = bytes.fromhex("00112233445566778899aabbccddeeff")
+    expected = bytes.fromhex("69c4e0d86a7b0430d8cdb78070b4c55a")
+
+    assert encrypt_block(plaintext, key) == expected
+
+
+@pytest.mark.parametrize("length", [0, 15, 17])
+def test_encrypt_block_rejects_wrong_block_length(length):
+    with pytest.raises(ValueError):
+        encrypt_block(bytes(length), bytes(16))
+
+
+@pytest.mark.parametrize("length", [0, 15, 17])
+def test_encrypt_block_rejects_wrong_key_length(length):
+    with pytest.raises(ValueError):
+        encrypt_block(bytes(16), bytes(length))
