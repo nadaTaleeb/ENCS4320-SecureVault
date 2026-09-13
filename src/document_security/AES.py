@@ -83,3 +83,13 @@ def sub_bytes(state: list[list[int]]) -> list[list[int]]:
         result.append(current_row)
 
     return result
+
+def shift_rows(state: list[list[int]]) -> list[list[int]]:
+    # Rotates each AES state row left by its row index.
+    result = []
+
+    for row in range(4):
+        shifted_row = state[row][row:] + state[row][:row]
+        result.append(shifted_row)
+
+    return result

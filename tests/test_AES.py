@@ -8,8 +8,8 @@ from src.document_security.AES import (
     state_to_bytes,
     add_round_key,
     sub_bytes,
+    shift_rows,
 )
-
 
 def test_bytes_to_state_layout():
     block = bytes(range(16))
@@ -84,5 +84,17 @@ def test_sub_bytes_known_result():
     result = sub_bytes(state)
 
     expected = bytes.fromhex("63cab7040953d051cd60e0e7ba70e18c")
+
+    assert state_to_bytes(result) == expected
+
+# Checks ShiftRows against the first-round AES example in NIST FIPS 197.
+def test_shift_rows_known_result():
+    state = bytes_to_state(
+        bytes.fromhex("63cab7040953d051cd60e0e7ba70e18c")
+    )
+
+    result = shift_rows(state)
+
+    expected = bytes.fromhex("6353e08c0960e104cd70b751bacad0e7")
 
     assert state_to_bytes(result) == expected
