@@ -2,8 +2,10 @@
 
 import secrets
 
-from src.document_security.constants import GCM_NONCE_BYTES
-
+from src.document_security.constants import (
+    AES_BLOCK_BYTES,
+    GCM_NONCE_BYTES,
+)
 
 def generate_nonce() -> bytes:
     # Generate a fresh 96-bit nonce for AES-GCM.
@@ -95,3 +97,71 @@ def gf_multiply(first_value: int, second_value: int) -> int:
             )
 
     return result
+
+def zero_pad_for_ghash(data: bytes) -> bytes:
+    # Add zero bytes until the data length is a multiple of 16 bytes
+    remainder = len(data) % AES_BLOCK_BYTES
+
+    # No padding is required when the data already contains complete blocks
+    if remainder == 0:
+        return data
+
+    padding_length = AES_BLOCK_BYTES - remainder
+    padding = bytes(padding_length)
+
+    return data + padding
+
+def ghash(hash_subkey: bytes, data: bytes) -> bytes:
+    # Calculate GHASH over complete 16-byte data blocks.
+
+    if len(hash_subkey) != AES_BLOCK_BYTES:
+        raise ValueError(
+            "The GHASH subkey must contain exactly 16 bytes"
+        )
+
+    if len(data) % AES_BLOCK_BYTES != 0:
+        raise ValueError(
+            "GHASH data must contain complete 16-byte blocks"
+        )
+
+    # Convert the 16-byte hash subkey H into a 128-bit integer.
+    hash_subkey_value = int.from_bytes(
+        hash_subkey,
+        byteorder="big",
+    )
+
+    # GHASH begins with Y0 equal to zero.
+    current_hash = 0
+
+    # Process the data one 16-byte block at a time.
+    for block_start in range(
+        0,
+        len(data),
+        AES_BLOCK_BYTES,
+    ):
+        block_end = block_start + AES_BLOCK_BYTES
+
+        current_block = data[
+            block_start:block_end
+        ]
+
+        current_block_value = int.from_bytes(
+            current_block,
+            byteorder="big",
+        )
+
+        # Combine the previous hash with the current block.
+        combined_value = (
+            current_hash ^ current_block_value
+        )
+
+        # Multiply the combined value by the GHASH subkey H.
+        current_hash = gf_multiply(
+            combined_value,
+            hash_subkey_value,
+        )
+
+    return current_hash.to_bytes(
+        AES_BLOCK_BYTES,
+        byteorder="big",
+    )

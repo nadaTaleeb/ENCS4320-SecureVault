@@ -1,6 +1,11 @@
 import pytest
 
-from src.document_security.GCM import generate_nonce, gf_multiply
+from src.document_security.GCM import (
+    generate_nonce,
+    gf_multiply,
+    ghash,
+    zero_pad_for_ghash,
+)
 from src.document_security.constants import GCM_NONCE_BYTES
 
 
@@ -56,3 +61,97 @@ def test_gf_multiply_rejects_invalid_values():
 
     with pytest.raises(ValueError):
         gf_multiply(0, value_too_large)
+
+def test_zero_pad_for_ghash_adds_required_zeros():
+    # Three bytes require thirteen zero bytes.
+    data = bytes([0xAA, 0xBB, 0xCC])
+
+    padded_data = zero_pad_for_ghash(data)
+
+    assert len(padded_data) == 16
+    assert padded_data[:3] == data
+    assert padded_data[3:] == bytes(13)
+
+
+def test_zero_pad_for_ghash_keeps_complete_blocks():
+    # Complete 16-byte blocks must not be changed.
+    data = bytes(range(16))
+
+    padded_data = zero_pad_for_ghash(data)
+
+    assert padded_data == data
+
+
+def test_zero_pad_for_ghash_keeps_empty_data_empty():
+    # Empty input does not create an unnecessary block.
+    data = b""
+
+    padded_data = zero_pad_for_ghash(data)
+
+    assert padded_data == b""
+
+def test_ghash_empty_data_returns_zero_block():
+    # GHASH of an empty block sequence must be zero.
+    hash_subkey = bytes.fromhex(
+        "66e94bd4ef8a2c3b884cfa59ca342b2e"
+    )
+
+    result = ghash(hash_subkey, b"")
+
+    assert result == bytes(16)
+
+
+def test_ghash_one_block_known_result():
+    # Verify GHASH processing for one known 128-bit block.
+    hash_subkey = bytes.fromhex(
+        "66e94bd4ef8a2c3b884cfa59ca342b2e"
+    )
+
+    data = bytes.fromhex(
+        "0388dace60b6a392f328c2b971b2fe78"
+    )
+
+    expected_result = bytes.fromhex(
+        "5e2ec746917062882c85b0685353deb7"
+    )
+
+    result = ghash(hash_subkey, data)
+
+    assert result == expected_result
+
+
+def test_ghash_two_blocks_known_result():
+    # Verify repeated GHASH processing over two blocks.
+    hash_subkey = bytes.fromhex(
+        "66e94bd4ef8a2c3b884cfa59ca342b2e"
+    )
+
+    first_block = bytes.fromhex(
+        "0388dace60b6a392f328c2b971b2fe78"
+    )
+
+    length_block = bytes.fromhex(
+        "00000000000000000000000000000080"
+    )
+
+    data = first_block + length_block
+
+    expected_result = bytes.fromhex(
+        "f38cbb1ad69223dcc3457ae5b6b0f885"
+    )
+
+    result = ghash(hash_subkey, data)
+
+    assert result == expected_result
+
+
+def test_ghash_rejects_invalid_lengths():
+    # GHASH requires a 16-byte H and complete data blocks.
+    valid_hash_subkey = bytes(16)
+    invalid_hash_subkey = bytes(15)
+
+    with pytest.raises(ValueError):
+        ghash(invalid_hash_subkey, bytes(16))
+
+    with pytest.raises(ValueError):
+        ghash(valid_hash_subkey, bytes(15))
