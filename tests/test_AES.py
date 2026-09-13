@@ -10,6 +10,7 @@ from src.document_security.AES import (
     sub_bytes,
     shift_rows,
     xtime,
+    mix_columns,
 )
 
 def test_bytes_to_state_layout():
@@ -110,3 +111,15 @@ def test_shift_rows_known_result():
 ])
 def test_xtime_known_results(value, expected):
     assert xtime(value) == expected
+
+ # Checks MixColumns against the first-round AES example in NIST FIPS 197.
+def test_mix_columns_known_result():
+    state = bytes_to_state(
+        bytes.fromhex("6353e08c0960e104cd70b751bacad0e7")
+    )
+
+    result = mix_columns(state)
+
+    expected = bytes.fromhex("5f72641557f5bc92f7be3b291db9f91a")
+
+    assert state_to_bytes(result) == expected

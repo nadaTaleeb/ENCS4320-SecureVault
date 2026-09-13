@@ -100,3 +100,28 @@ def xtime(value: int) -> int:
         return ((value << 1) ^ 0x1B) & 0xFF
 
     return (value << 1) & 0xFF
+
+def mix_columns(state: list[list[int]]) -> list[list[int]]:
+    # Mixes each AES column using multiplication by 0x02 and 0x03.
+    result = [[0 for _ in range(4)] for _ in range(4)]
+
+    for column in range(4):
+        a0 = state[0][column]
+        a1 = state[1][column]
+        a2 = state[2][column]
+        a3 = state[3][column]
+
+        result[0][column] = (
+            xtime(a0) ^ (xtime(a1) ^ a1) ^ a2 ^ a3
+        )
+        result[1][column] = (
+            a0 ^ xtime(a1) ^ (xtime(a2) ^ a2) ^ a3
+        )
+        result[2][column] = (
+            a0 ^ a1 ^ xtime(a2) ^ (xtime(a3) ^ a3)
+        )
+        result[3][column] = (
+            (xtime(a0) ^ a0) ^ a1 ^ a2 ^ xtime(a3)
+        )
+
+    return result
