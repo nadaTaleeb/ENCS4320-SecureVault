@@ -1,9 +1,12 @@
 import pytest
 
+
 from src.document_security.GCM import (
     generate_nonce,
     gf_multiply,
+    gctr,
     ghash,
+    inc32,
     zero_pad_for_ghash,
 )
 from src.document_security.constants import GCM_NONCE_BYTES
@@ -155,3 +158,112 @@ def test_ghash_rejects_invalid_lengths():
 
     with pytest.raises(ValueError):
         ghash(valid_hash_subkey, bytes(15))
+
+def test_gctr_known_aes_gcm_result():
+    # Verify GCTR using the NIST all-zero AES-128 example.
+    key = bytes(16)
+    nonce = bytes(12)
+
+    initial_counter = (
+        nonce + bytes.fromhex("00000002")
+    )
+
+    plaintext = bytes(16)
+
+    expected_ciphertext = bytes.fromhex(
+        "0388dace60b6a392f328c2b971b2fe78"
+    )
+
+    ciphertext = gctr(
+        key,
+        initial_counter,
+        plaintext,
+    )
+
+    assert ciphertext == expected_ciphertext
+
+
+def test_gctr_supports_partial_block():
+    # GCTR must process a final block without adding plaintext padding.
+    key = bytes(16)
+    nonce = bytes(12)
+
+    initial_counter = (
+        nonce + bytes.fromhex("00000002")
+    )
+
+    plaintext = bytes(5)
+
+    expected_ciphertext = bytes.fromhex(
+        "0388dace60"
+    )
+
+    ciphertext = gctr(
+        key,
+        initial_counter,
+        plaintext,
+    )
+
+    assert ciphertext == expected_ciphertext
+    assert len(ciphertext) == len(plaintext)
+
+
+def test_gctr_encrypts_and_decrypts_multiple_blocks():
+    # Applying GCTR twice with the same key and counter recovers the input.
+    key = bytes.fromhex(
+        "000102030405060708090a0b0c0d0e0f"
+    )
+
+    initial_counter = bytes.fromhex(
+        "00112233445566778899aabb00000002"
+    )
+
+    plaintext = (
+        b"SecureVault document with more than one block."
+    )
+
+    ciphertext = gctr(
+        key,
+        initial_counter,
+        plaintext,
+    )
+
+    recovered_plaintext = gctr(
+        key,
+        initial_counter,
+        ciphertext,
+    )
+
+    assert ciphertext != plaintext
+    assert recovered_plaintext == plaintext
+
+
+def test_gctr_empty_data_returns_empty_bytes():
+    # Empty data must produce empty output.
+    key = bytes(16)
+    initial_counter = bytes(16)
+
+    result = gctr(
+        key,
+        initial_counter,
+        b"",
+    )
+
+    assert result == b""
+
+
+def test_gctr_rejects_invalid_lengths():
+    # GCTR must reject invalid AES key and counter lengths.
+    with pytest.raises(ValueError):
+        gctr(
+            bytes(15),
+            bytes(16),
+            b"data",
+        )
+
+    with pytest.raises(ValueError):
+        gctr(
+            bytes(16),
+            bytes(15),
+            b"data",
+        )

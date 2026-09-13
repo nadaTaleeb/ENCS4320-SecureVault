@@ -1,11 +1,15 @@
+
 # Core helper functions for the AES-128-GCM implementation.
 
 import secrets
 
+from src.document_security.AES import encrypt_block
 from src.document_security.constants import (
     AES_BLOCK_BYTES,
+    AES_KEY_BYTES,
     GCM_NONCE_BYTES,
 )
+
 
 def generate_nonce() -> bytes:
     # Generate a fresh 96-bit nonce for AES-GCM.
@@ -14,7 +18,7 @@ def generate_nonce() -> bytes:
 
 def inc32(counter_block: bytes) -> bytes:
     # Increment the rightmost 32 bits of a 16-byte GCM counter block.
-    if len(counter_block) != 16:
+    if len(counter_block) != AES_BLOCK_BYTES:
         raise ValueError(
             "GCM counter block must contain exactly 16 bytes"
         )
@@ -98,11 +102,12 @@ def gf_multiply(first_value: int, second_value: int) -> int:
 
     return result
 
+
 def zero_pad_for_ghash(data: bytes) -> bytes:
-    # Add zero bytes until the data length is a multiple of 16 bytes
+    # Add zero bytes until the length is a multiple of 16 bytes.
     remainder = len(data) % AES_BLOCK_BYTES
 
-    # No padding is required when the data already contains complete blocks
+    # Complete blocks do not require additional padding.
     if remainder == 0:
         return data
 
@@ -110,6 +115,7 @@ def zero_pad_for_ghash(data: bytes) -> bytes:
     padding = bytes(padding_length)
 
     return data + padding
+
 
 def ghash(hash_subkey: bytes, data: bytes) -> bytes:
     # Calculate GHASH over complete 16-byte data blocks.
@@ -124,7 +130,7 @@ def ghash(hash_subkey: bytes, data: bytes) -> bytes:
             "GHASH data must contain complete 16-byte blocks"
         )
 
-    # Convert the 16-byte hash subkey H into a 128-bit integer.
+    # Convert the hash subkey H into a 128-bit integer.
     hash_subkey_value = int.from_bytes(
         hash_subkey,
         byteorder="big",
@@ -165,3 +171,75 @@ def ghash(hash_subkey: bytes, data: bytes) -> bytes:
         AES_BLOCK_BYTES,
         byteorder="big",
     )
+
+
+def gctr(
+    key: bytes,
+    initial_counter_block: bytes,
+    data: bytes,
+) -> bytes:
+    # Encrypt or decrypt data using the GCM counter construction.
+
+    if len(key) != AES_KEY_BYTES:
+        raise ValueError(
+            "GCTR requires a 16-byte AES-128 key"
+        )
+
+    if len(initial_counter_block) != AES_BLOCK_BYTES:
+        raise ValueError(
+            "The initial counter block must contain exactly 16 bytes"
+        )
+
+    # Empty input produces empty output.
+    if len(data) == 0:
+        return b""
+
+    # bytearray allows output bytes to be appended gradually.
+    output = bytearray()
+
+    # Begin with the supplied counter block.
+    current_counter_block = initial_counter_block
+
+    # Process the data one block at a time.
+    for block_start in range(
+        0,
+        len(data),
+        AES_BLOCK_BYTES,
+    ):
+        block_end = block_start + AES_BLOCK_BYTES
+
+        # The final block may contain fewer than 16 bytes.
+        current_data_block = data[
+            block_start:block_end
+        ]
+
+        # Encrypt the counter to produce the keystream block.
+        keystream_block = encrypt_block(
+            current_counter_block,
+            key,
+        )
+
+        # XOR every data byte with its corresponding keystream byte.
+        for byte_position in range(
+            len(current_data_block)
+        ):
+            data_byte = current_data_block[
+                byte_position
+            ]
+
+            keystream_byte = keystream_block[
+                byte_position
+            ]
+
+            output_byte = (
+                data_byte ^ keystream_byte
+            )
+
+            output.append(output_byte)
+
+        # Prepare the counter for the next block.
+        current_counter_block = inc32(
+            current_counter_block
+        )
+
+    return bytes(output)
