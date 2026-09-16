@@ -2,7 +2,7 @@
 
 import secrets
 
-from src.document_security.constants import AES_KEY_BYTES
+from document_security.constants import AES_KEY_BYTES
 
 
 def generate_document_key() -> bytes:

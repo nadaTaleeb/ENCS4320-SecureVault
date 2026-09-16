@@ -3,8 +3,8 @@
 
 import secrets
 
-from src.document_security.AES import encrypt_block
-from src.document_security.constants import (
+from  document_security.AES import encrypt_block
+from document_security.constants import (
     AES_BLOCK_BYTES,
     AES_KEY_BYTES,
     GCM_NONCE_BYTES,
