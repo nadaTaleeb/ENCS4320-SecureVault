@@ -203,3 +203,4 @@ def test_encrypt_block_rejects_wrong_block_length(length):
 def test_encrypt_block_rejects_wrong_key_length(length):
     with pytest.raises(ValueError):
         encrypt_block(bytes(16), bytes(length))
+
