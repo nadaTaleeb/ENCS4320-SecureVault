@@ -2,7 +2,7 @@
 
 from credentials.hmac_sha256 import hmac_sha256
 
-# Test 1: Standard HMAC-SHA-256 test
+#Standard HMAC-SHA-256 test
 # We use an official RFC 4231 test vector to verify our implementation.
 key = bytes([0x0b] * 20)
 message = b"Hi There"
