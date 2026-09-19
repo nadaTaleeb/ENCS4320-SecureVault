@@ -8,8 +8,10 @@ from document_security.document_crypto import (
     encrypt_document,
     generate_document_key,
     parse_protected_document,
+    protect_document,
     serialize_protected_document,
 )
+
 from document_security.constants import AES_KEY_BYTES
 
 
@@ -415,4 +417,33 @@ def test_parse_protected_document_rejects_wrong_protocol_version():
         parse_protected_document(
             bytes(protected_document)
         )
-        
+
+def test_protect_document_returns_complete_stored_object():
+    # Protection must return one parseable encrypted document object.
+    document_key = bytes(range(16))
+    plaintext = b"This is Nora's protected document."
+    document_id = bytes(range(16))
+    revision_id = bytes(range(16, 32))
+
+    protected_document = protect_document(
+        document_key=document_key,
+        plaintext=plaintext,
+        document_id=document_id,
+        document_version=5,
+        revision_id=revision_id,
+        owner="nora",
+    )
+
+    parsed = parse_protected_document(
+        protected_document
+    )
+
+    assert isinstance(protected_document, bytes)
+    assert parsed["document_id"] == document_id
+    assert parsed["document_version"] == 5
+    assert parsed["revision_id"] == revision_id
+    assert parsed["owner"] == "nora"
+    assert len(parsed["nonce"]) == 12
+    assert parsed["ciphertext"] != plaintext
+    assert len(parsed["ciphertext"]) == len(plaintext)
+    assert len(parsed["authentication_tag"]) == 16

@@ -416,3 +416,34 @@ def parse_protected_document(
         "ciphertext": ciphertext,
         "authentication_tag": authentication_tag,
     }
+
+def protect_document(
+    document_key: bytes,
+    plaintext: bytes,
+    document_id: bytes,
+    document_version: int,
+    revision_id: bytes,
+    owner: str,
+) -> bytes:
+    # Encrypt and serialize a document into one protected binary object.
+
+    nonce, ciphertext, authentication_tag = encrypt_document(
+        document_key=document_key,
+        plaintext=plaintext,
+        document_id=document_id,
+        document_version=document_version,
+        revision_id=revision_id,
+        owner=owner,
+    )
+
+    protected_document = serialize_protected_document(
+        document_id=document_id,
+        document_version=document_version,
+        revision_id=revision_id,
+        owner=owner,
+        nonce=nonce,
+        ciphertext=ciphertext,
+        authentication_tag=authentication_tag,
+    )
+
+    return protected_document
