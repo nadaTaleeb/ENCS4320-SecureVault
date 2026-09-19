@@ -415,3 +415,4 @@ def test_parse_protected_document_rejects_wrong_protocol_version():
         parse_protected_document(
             bytes(protected_document)
         )
+        
