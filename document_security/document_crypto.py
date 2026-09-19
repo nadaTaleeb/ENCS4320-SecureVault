@@ -1,12 +1,12 @@
 # High-level document encryption helpers built on AES-128-GCM.
 
 import secrets
-from src.document_security.GCM import (
+from document_security.GCM import (
     gcm_decrypt,
     gcm_encrypt,
     generate_nonce,
 )
-from src.document_security.constants import (
+from document_security.constants import (
     AES_128_GCM_ALGORITHM_ID,
     AES_KEY_BYTES,
     DOCUMENT_ID_BYTES,

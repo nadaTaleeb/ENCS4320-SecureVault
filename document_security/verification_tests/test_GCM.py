@@ -12,7 +12,7 @@ from src.document_security.GCM import (
     inc32,
     zero_pad_for_ghash,
 )
-from src.document_security.constants import GCM_NONCE_BYTES
+from document_security.constants import GCM_NONCE_BYTES
 
 
 def test_generate_nonce_returns_correct_size():
