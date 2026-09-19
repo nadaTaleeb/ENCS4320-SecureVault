@@ -1,8 +1,14 @@
 # Tests for the high-level document encryption helpers.
 
-from document_security.document_crypto import generate_document_key
-from document_security.constants import AES_KEY_BYTES
+import pytest
 
+from document_security.document_crypto import (
+    build_document_aad,
+    decrypt_document,
+    encrypt_document,
+    generate_document_key,
+)
+from document_security.constants import AES_KEY_BYTES
 
 def test_generate_document_key_returns_correct_size():
     document_key = generate_document_key()
@@ -16,3 +22,273 @@ def test_generate_document_key_returns_fresh_keys():
     second_key = generate_document_key()
 
     assert first_key != second_key
+
+def test_build_document_aad_returns_expected_layout():
+    document_id = bytes(range(16))
+    revision_id = bytes(range(16, 32))
+    nonce = bytes(range(32, 44))
+
+    aad = build_document_aad(
+        document_id=document_id,
+        document_version=5,
+        revision_id=revision_id,
+        owner="nora",
+        nonce=nonce,
+        ciphertext_length=100,
+    )
+
+    expected = bytearray()
+
+    expected.extend((1).to_bytes(1, byteorder="big"))
+    expected.extend((1).to_bytes(1, byteorder="big"))
+    expected.extend((1).to_bytes(1, byteorder="big"))
+    expected.extend(document_id)
+    expected.extend((5).to_bytes(8, byteorder="big"))
+    expected.extend(revision_id)
+    expected.extend((4).to_bytes(2, byteorder="big"))
+    expected.extend(b"nora")
+    expected.extend(nonce)
+    expected.extend((100).to_bytes(8, byteorder="big"))
+
+    assert aad == bytes(expected)
+
+def test_build_document_aad_is_deterministic():
+    document_id = bytes(16)
+    revision_id = bytes([1] * 16)
+    nonce = bytes([2] * 12)
+
+    first_aad = build_document_aad(
+        document_id=document_id,
+        document_version=1,
+        revision_id=revision_id,
+        owner="nora",
+        nonce=nonce,
+        ciphertext_length=50,
+    )
+
+    second_aad = build_document_aad(
+        document_id=document_id,
+        document_version=1,
+        revision_id=revision_id,
+        owner="nora",
+        nonce=nonce,
+        ciphertext_length=50,
+    )
+
+    assert first_aad == second_aad
+
+def test_build_document_aad_changes_when_owner_changes():
+    document_id = bytes(16)
+    revision_id = bytes([1] * 16)
+    nonce = bytes([2] * 12)
+
+    nora_aad = build_document_aad(
+        document_id=document_id,
+        document_version=1,
+        revision_id=revision_id,
+        owner="nora",
+        nonce=nonce,
+        ciphertext_length=50,
+    )
+
+    alice_aad = build_document_aad(
+        document_id=document_id,
+        document_version=1,
+        revision_id=revision_id,
+        owner="alice",
+        nonce=nonce,
+        ciphertext_length=50,
+    )
+
+    assert nora_aad != alice_aad
+
+
+def test_build_document_aad_rejects_wrong_document_id_length():
+    with pytest.raises(ValueError):
+        build_document_aad(
+            document_id=bytes(15),
+            document_version=1,
+            revision_id=bytes(16),
+            owner="nora",
+            nonce=bytes(12),
+            ciphertext_length=50,
+        )
+
+
+def test_build_document_aad_rejects_wrong_nonce_length():
+    with pytest.raises(ValueError):
+        build_document_aad(
+            document_id=bytes(16),
+            document_version=1,
+            revision_id=bytes(16),
+            owner="nora",
+            nonce=bytes(11),
+            ciphertext_length=50,
+        )
+
+
+def test_build_document_aad_rejects_negative_version():
+    with pytest.raises(ValueError):
+        build_document_aad(
+            document_id=bytes(16),
+            document_version=-1,
+            revision_id=bytes(16),
+            owner="nora",
+            nonce=bytes(12),
+            ciphertext_length=50,
+        )
+
+
+def test_build_document_aad_rejects_empty_owner():
+    with pytest.raises(ValueError):
+        build_document_aad(
+            document_id=bytes(16),
+            document_version=1,
+            revision_id=bytes(16),
+            owner="",
+            nonce=bytes(12),
+            ciphertext_length=50,
+        )
+
+
+def test_encrypt_document_returns_protected_values():
+    document_key = bytes(range(16))
+    plaintext = b"This is Nora's protected document."
+
+    nonce, ciphertext, authentication_tag = encrypt_document(
+        document_key=document_key,
+        plaintext=plaintext,
+        document_id=bytes(16),
+        document_version=1,
+        revision_id=bytes([1] * 16),
+        owner="nora",
+    )
+
+    assert isinstance(nonce, bytes)
+    assert len(nonce) == 12
+
+    assert isinstance(ciphertext, bytes)
+    assert len(ciphertext) == len(plaintext)
+    assert ciphertext != plaintext
+
+    assert isinstance(authentication_tag, bytes)
+    assert len(authentication_tag) == 16
+
+
+def test_document_encryption_round_trip():
+    document_key = bytes(range(16))
+    plaintext = b"This is Nora's protected document."
+
+    document_id = bytes(16)
+    revision_id = bytes([1] * 16)
+
+    nonce, ciphertext, authentication_tag = encrypt_document(
+        document_key=document_key,
+        plaintext=plaintext,
+        document_id=document_id,
+        document_version=1,
+        revision_id=revision_id,
+        owner="nora",
+    )
+
+    recovered_plaintext = decrypt_document(
+        document_key=document_key,
+        nonce=nonce,
+        ciphertext=ciphertext,
+        authentication_tag=authentication_tag,
+        document_id=document_id,
+        document_version=1,
+        revision_id=revision_id,
+        owner="nora",
+    )
+
+    assert recovered_plaintext == plaintext
+def test_decrypt_document_rejects_modified_ciphertext():
+    document_key = bytes(range(16))
+    plaintext = b"This is Nora's protected document."
+
+    document_id = bytes(16)
+    revision_id = bytes([1] * 16)
+
+    nonce, ciphertext, authentication_tag = encrypt_document(
+        document_key=document_key,
+        plaintext=plaintext,
+        document_id=document_id,
+        document_version=1,
+        revision_id=revision_id,
+        owner="nora",
+    )
+
+    modified_ciphertext = bytearray(ciphertext)
+    modified_ciphertext[0] = modified_ciphertext[0] ^ 1
+
+    with pytest.raises(ValueError):
+        decrypt_document(
+            document_key=document_key,
+            nonce=nonce,
+            ciphertext=bytes(modified_ciphertext),
+            authentication_tag=authentication_tag,
+            document_id=document_id,
+            document_version=1,
+            revision_id=revision_id,
+            owner="nora",
+        )
+
+def test_decrypt_document_rejects_modified_owner():
+    document_key = bytes(range(16))
+    plaintext = b"This is Nora's protected document."
+
+    document_id = bytes(16)
+    revision_id = bytes([1] * 16)
+
+    nonce, ciphertext, authentication_tag = encrypt_document(
+        document_key=document_key,
+        plaintext=plaintext,
+        document_id=document_id,
+        document_version=1,
+        revision_id=revision_id,
+        owner="nora",
+    )
+
+    with pytest.raises(ValueError):
+        decrypt_document(
+            document_key=document_key,
+            nonce=nonce,
+            ciphertext=ciphertext,
+            authentication_tag=authentication_tag,
+            document_id=document_id,
+            document_version=1,
+            revision_id=revision_id,
+            owner="alice",
+        )
+def test_decrypt_document_rejects_modified_authentication_tag():
+    # Decryption must fail when the authentication tag is modified.
+    document_key = generate_document_key()
+    document_id = bytes(range(16))
+    revision_id = bytes(range(16, 32))
+    plaintext = b"Confidential document contents"
+
+    nonce, ciphertext, authentication_tag = encrypt_document(
+        document_key=document_key,
+        plaintext=plaintext,
+        document_id=document_id,
+        document_version=1,
+        revision_id=revision_id,
+        owner="nora",
+    )
+
+    modified_tag = bytearray(authentication_tag)
+    modified_tag[0] = modified_tag[0] ^ 1
+    modified_tag = bytes(modified_tag)
+
+    with pytest.raises(ValueError):
+        decrypt_document(
+            document_key=document_key,
+            nonce=nonce,
+            ciphertext=ciphertext,
+            authentication_tag=modified_tag,
+            document_id=document_id,
+            document_version=1,
+            revision_id=revision_id,
+            owner="nora",
+        )
