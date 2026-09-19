@@ -51,6 +51,16 @@ These components will support the credential and authentication functionality of
 
 The password-derived material will also be used as the basis for protecting the user's private key at rest, with appropriate key separation.
 
+## Username Handling Policy 
+We normalize the username to be case-insensitive (applying strip() and lower() before any validation or storage) for two main reasons:
+
+**- Preventing account ambiguity:** Without this normalization, the system would treat "Nada", "nada", and "NADA" as three completely different accounts. This creates two problems:
+
+A legitimate user could fail to log in simply because they typed their username with different capitalization than when they originally registered.
+It becomes possible to create visually similar but distinct accounts (e.g., "Admin" and "admin"), which could cause confusion or be exploited if any part of the system has logic tied to a specific username.
+**-Matching real-world production practice:** This isn't a feature we invented — it's the standard approach used by most production systems (GitHub, most email-based login systems, Windows accounts, etc.), because it improves user experience and reduces login failures caused by users forgetting the exact capitalization they used.
+
+Important note: This is a design decision related to user experience and logical account integrity, not part of the core cryptographic security (like the salt or PBKDF2 key derivation).
 
 ## Verification
 
