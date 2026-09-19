@@ -1,6 +1,6 @@
 import pytest
 
-from src.document_security.GCM import (
+from document_security.GCM import (
     build_ghash_input,
     build_j0,
     generate_nonce,

@@ -7,8 +7,11 @@ from document_security.document_crypto import (
     decrypt_document,
     encrypt_document,
     generate_document_key,
+    parse_protected_document,
+    serialize_protected_document,
 )
 from document_security.constants import AES_KEY_BYTES
+
 
 def test_generate_document_key_returns_correct_size():
     document_key = generate_document_key()
@@ -22,6 +25,7 @@ def test_generate_document_key_returns_fresh_keys():
     second_key = generate_document_key()
 
     assert first_key != second_key
+
 
 def test_build_document_aad_returns_expected_layout():
     document_id = bytes(range(16))
@@ -52,6 +56,7 @@ def test_build_document_aad_returns_expected_layout():
 
     assert aad == bytes(expected)
 
+
 def test_build_document_aad_is_deterministic():
     document_id = bytes(16)
     revision_id = bytes([1] * 16)
@@ -76,6 +81,7 @@ def test_build_document_aad_is_deterministic():
     )
 
     assert first_aad == second_aad
+
 
 def test_build_document_aad_changes_when_owner_changes():
     document_id = bytes(16)
@@ -203,6 +209,8 @@ def test_document_encryption_round_trip():
     )
 
     assert recovered_plaintext == plaintext
+
+
 def test_decrypt_document_rejects_modified_ciphertext():
     document_key = bytes(range(16))
     plaintext = b"This is Nora's protected document."
@@ -234,6 +242,7 @@ def test_decrypt_document_rejects_modified_ciphertext():
             owner="nora",
         )
 
+
 def test_decrypt_document_rejects_modified_owner():
     document_key = bytes(range(16))
     plaintext = b"This is Nora's protected document."
@@ -261,6 +270,8 @@ def test_decrypt_document_rejects_modified_owner():
             revision_id=revision_id,
             owner="alice",
         )
+
+
 def test_decrypt_document_rejects_modified_authentication_tag():
     # Decryption must fail when the authentication tag is modified.
     document_key = generate_document_key()
@@ -291,4 +302,116 @@ def test_decrypt_document_rejects_modified_authentication_tag():
             document_version=1,
             revision_id=revision_id,
             owner="nora",
+        )
+
+
+def test_serialize_protected_document_returns_expected_bytes():
+    # The stored object must contain AAD, ciphertext, and authentication tag.
+    document_id = bytes(16)
+    revision_id = bytes([1] * 16)
+    nonce = bytes([2] * 12)
+    ciphertext = b"encrypted document"
+    authentication_tag = bytes([3] * 16)
+
+    protected_document = serialize_protected_document(
+        document_id=document_id,
+        document_version=1,
+        revision_id=revision_id,
+        owner="nora",
+        nonce=nonce,
+        ciphertext=ciphertext,
+        authentication_tag=authentication_tag,
+    )
+
+    aad = build_document_aad(
+        document_id=document_id,
+        document_version=1,
+        revision_id=revision_id,
+        owner="nora",
+        nonce=nonce,
+        ciphertext_length=len(ciphertext),
+    )
+
+    expected = (
+        aad
+        + ciphertext
+        + authentication_tag
+    )
+
+    assert protected_document == expected
+
+
+def test_serialize_protected_document_rejects_wrong_tag_length():
+    # A protected document must contain a complete 16-byte GCM tag.
+    with pytest.raises(ValueError):
+        serialize_protected_document(
+            document_id=bytes(16),
+            document_version=1,
+            revision_id=bytes([1] * 16),
+            owner="nora",
+            nonce=bytes(12),
+            ciphertext=b"encrypted document",
+            authentication_tag=bytes(15),
+        )
+
+
+def test_parse_protected_document_returns_original_fields():
+    # Parsing must recover every field stored by the serializer.
+    document_id = bytes(range(16))
+    revision_id = bytes(range(16, 32))
+    nonce = bytes(range(32, 44))
+    ciphertext = b"encrypted document"
+    authentication_tag = bytes([3] * 16)
+
+    protected_document = serialize_protected_document(
+        document_id=document_id,
+        document_version=5,
+        revision_id=revision_id,
+        owner="nora",
+        nonce=nonce,
+        ciphertext=ciphertext,
+        authentication_tag=authentication_tag,
+    )
+
+    parsed = parse_protected_document(
+        protected_document
+    )
+
+    assert parsed["document_id"] == document_id
+    assert parsed["document_version"] == 5
+    assert parsed["revision_id"] == revision_id
+    assert parsed["owner"] == "nora"
+    assert parsed["nonce"] == nonce
+    assert parsed["ciphertext"] == ciphertext
+    assert (
+        parsed["authentication_tag"]
+        == authentication_tag
+    )
+
+
+def test_parse_protected_document_rejects_short_input():
+    # Parsing must reject an incomplete protected document.
+    with pytest.raises(ValueError):
+        parse_protected_document(bytes(20))
+
+
+def test_parse_protected_document_rejects_wrong_protocol_version():
+    # Parsing must reject unsupported protocol versions.
+    protected_document = bytearray(
+        serialize_protected_document(
+            document_id=bytes(16),
+            document_version=1,
+            revision_id=bytes([1] * 16),
+            owner="nora",
+            nonce=bytes(12),
+            ciphertext=b"encrypted document",
+            authentication_tag=bytes(16),
+        )
+    )
+
+    protected_document[0] = 99
+
+    with pytest.raises(ValueError):
+        parse_protected_document(
+            bytes(protected_document)
         )

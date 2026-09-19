@@ -2,7 +2,7 @@
 import pytest
 
 
-from src.document_security.AES import (
+from document_security.AES import (
     bytes_to_state,
     state_to_bytes,
     add_round_key,
