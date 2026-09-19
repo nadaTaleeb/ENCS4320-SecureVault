@@ -447,3 +447,38 @@ def protect_document(
     )
 
     return protected_document
+
+def open_protected_document(
+    document_key: bytes,
+    protected_document: bytes,
+) -> dict[str, object]:
+    # Parse, authenticate, and decrypt one protected document object.
+
+    parsed_document = parse_protected_document(
+        protected_document
+    )
+
+    plaintext = decrypt_document(
+        document_key=document_key,
+        nonce=parsed_document["nonce"],
+        ciphertext=parsed_document["ciphertext"],
+        authentication_tag=parsed_document[
+            "authentication_tag"
+        ],
+        document_id=parsed_document["document_id"],
+        document_version=parsed_document[
+            "document_version"
+        ],
+        revision_id=parsed_document["revision_id"],
+        owner=parsed_document["owner"],
+    )
+
+    return {
+        "document_id": parsed_document["document_id"],
+        "document_version": parsed_document[
+            "document_version"
+        ],
+        "revision_id": parsed_document["revision_id"],
+        "owner": parsed_document["owner"],
+        "plaintext": plaintext,
+    }
