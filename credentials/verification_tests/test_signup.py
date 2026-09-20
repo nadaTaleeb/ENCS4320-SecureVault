@@ -1,8 +1,5 @@
 from credentials.signup import sign_up
 
-print("Testing Sign-Up\n")
-
-
 users = {}
 success, message = sign_up("nada123", "nada2467512", users)
 
@@ -11,8 +8,7 @@ if success == True and message == "Sign-up successful":
 else:
     print("Test 1 failed: Successful sign-up")
 
-
-# Test 2: Username is normalized
+#Username is normalized
 users = {}
 
 success, message = sign_up("  NADA123  ", "nada2467512", users)
@@ -102,7 +98,7 @@ else:
     print("Test 9 failed: Long password rejected")
 
 
-# Test 10: Duplicate username
+# Duplicate username
 users = {}
 
 sign_up("nada123", "mypassword123", users)
@@ -114,7 +110,7 @@ else:
     print("Test 10 failed: Duplicate username rejected")
 
 
-# Test 11: Salt has the correct length
+#Salt has the correct length
 users = {}
 
 sign_up("nada123", "mypassword123", users)
@@ -177,4 +173,4 @@ else:
     print("Test 16 failed: Non-string password rejected")
 
 
-print("\nSign-Up tests completed.")
+print("\ntests completed.")

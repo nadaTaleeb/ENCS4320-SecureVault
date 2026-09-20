@@ -1,4 +1,3 @@
-# PBKDF2-HMAC-SHA-256 implementation
 from credentials.hmac_sha256 import hmac_sha256
 
 
@@ -52,6 +51,4 @@ def pbkdf2_hmac_sha256(password, salt, iterations, key_length):
             result_block = xor_result 
 
         derived_key = derived_key + result_block
-
-    #return requested number of bytes
     return derived_key[:key_length]
