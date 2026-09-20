@@ -3,7 +3,6 @@ from credentials.pbkdf2 import pbkdf2_hmac_sha256
 
 password = b"nada"
 # We use a 16-byte salt, which is the salt size
-# selected for SecureVault.
 salt = b"0123456789abcdef"
 
 key_length = 32

@@ -103,4 +103,4 @@ else:
     print("Test 8 failed: Different keys")
 
 
-print("HMAC-SHA-256 testing completed.")
+print("testing completed")

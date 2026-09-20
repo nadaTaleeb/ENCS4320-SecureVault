@@ -1,7 +1,4 @@
-# SHA-256 implementation 
- 
-# We start with the eight initial hash values used by SHA-256 
-# Each value is 32 bits 
+ # We start with the eight initial hash values used by SHA-256 
 H_INITIAL = [ 
     0x6A09E667, 
     0xBB67AE85, 
@@ -37,7 +34,6 @@ K = [
 def rotr(x, n): 
     return ((x >> n) | (x << (32 - n))) & 0xFFFFFFFF 
  
-# We use the Choose function during each SHA-256 round. 
 def Ch(x, y, z): 
     return (x & y) ^ ((~x) & z) 
  
@@ -45,7 +41,6 @@ def Ch(x, y, z):
 def Maj(x, y, z): 
     return (x & y) ^ (x & z) ^ (y & z) 
  
-# These two functions are used in the main compression rounds. 
 def Sigma0(x): 
     return rotr(x, 2) ^ rotr(x, 13) ^ rotr(x, 22) 
  
@@ -108,12 +103,9 @@ def sha256(message):
                 | block[start + 3] 
             ) 
  
-        #calculate the remaining words from the previous words. 
         for t in range(16, 64): 
- 
             W[t] = (sigma1(W[t - 2])+ W[t - 7]+ sigma0(W[t - 15])+ W[t - 16]) & 0xFFFFFFFF 
  
-        #Prepare the 64 rounds 
         # We start the working variables with the current hash values 
         a = H0 
         b = H1 

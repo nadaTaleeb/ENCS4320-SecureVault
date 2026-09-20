@@ -1,7 +1,6 @@
 import time
 from credentials.pbkdf2 import pbkdf2_hmac_sha256
 
-
 KEY_LENGTH = 32
 DUMMY_SALT = b"\x00" * 16
 DUMMY_ITERATIONS = 2000

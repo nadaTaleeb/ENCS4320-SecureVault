@@ -1,5 +1,4 @@
 import time
-
 from credentials.signup import sign_up
 from credentials.login import login, constant_time_compare, login_attempts
 print("Testing Login\n")
@@ -190,7 +189,6 @@ missing_total = 0
 runs = 3
 
 for i in range(runs):
-
     login_attempts.clear()
 
     start = time.time()
@@ -198,7 +196,6 @@ for i in range(runs):
     end = time.time()
 
     wrong_total = wrong_total + (end - start)
-
     login_attempts.clear()
 
     start = time.time()
@@ -221,7 +218,6 @@ if difference < 0.5:
     print("Test 17 passed: Login times are comparable")
 else:
     print("Test 17 failed: Login times are too different")
-
 
 login_attempts.clear()
 print("\nLogin tests completed.")
