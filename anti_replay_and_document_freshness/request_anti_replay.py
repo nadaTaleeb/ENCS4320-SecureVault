@@ -5,7 +5,8 @@ import secrets
 STATE_FILE = "anti_replay/replay_state.json"
 DEFAULT_TIME_WINDOW = 300
 CHALLENGE_SIZE = 32
-
+# How long, in seconds, an unused challenge stays valid
+CHALLENGE_EXPIRY_SECONDS = 60
 
 def normalize_sender(sender):
     if type(sender) != str:
@@ -106,11 +107,6 @@ def generate_challenge():
     challenge = secrets.token_hex(CHALLENGE_SIZE)
     return challenge
 
-
-# How long, in seconds, an unused challenge stays valid.
-CHALLENGE_EXPIRY_SECONDS = 60
-
-
 def create_challenge(sender, challenges):
     sender = normalize_sender(sender)
     if sender is None:
@@ -119,11 +115,8 @@ def create_challenge(sender, challenges):
         return None
     challenge = generate_challenge()
     # We also store when the challenge was created, so check_challenge
-    # can reject it once it has been sitting unused for too long.
-    challenges[sender] = {
-        "value": challenge,
-        "created_at": time.time()
-    }
+    # can reject it once it has been sitting unused for too long
+    challenges[sender] = {"value": challenge,"created_at": time.time()}
     return challenge
 
 
@@ -213,4 +206,39 @@ def reset_replay_state():
             os.remove(temp_file)
         except OSError:
             return False
+    return True
+
+def verify_request(sender,sequence_number,timestamp,challenge=None,challenges=None,current_time=None,time_window=DEFAULT_TIME_WINDOW):
+
+    #check the timestamp and sequence number.
+    if not check_freshness(sender,sequence_number,timestamp,current_time,time_window):
+        return False, "Request rejected"
+
+    if challenge is not None:
+        if challenges is None:
+            return False, "Request rejected"
+
+        if not check_challenge(sender,challenge,challenges,current_time):
+            return False, "Request rejected"
+
+    return True, "Request accepted"
+
+def accept_request(sender,sequence_number,challenge=None,challenges=None):
+
+    # If a challenge was used we check it before changing the replay state
+    if challenge is not None:
+        if challenges is None:
+            return False
+
+        if not check_challenge(sender,challenge,challenges):
+            return False
+
+    if not commit_sequence(sender, sequence_number):
+        return False
+
+    # A challenge can only be used once.
+    if challenge is not None:
+        if not consume_challenge( sender, challenge, challenges):
+            return False
+
     return True

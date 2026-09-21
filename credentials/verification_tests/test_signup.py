@@ -1,6 +1,7 @@
 from credentials.signup import sign_up
 from credentials.private_key_protection import unwrap_private_key
 from public_key.Curve25519 import x25519
+from public_key.ed25519 import generate_keypair as generate_ed25519_public_key
 users = {}
 
 success, message = sign_up("nada123", "correctpassword", users)
@@ -13,32 +14,34 @@ else:
 record = users["nada123"]
 
 recovered_private_key = unwrap_private_key(
-    record.encrypted_private_key,
-    record.nonce,
-    record.authentication_tag,
+    record.encrypted_x25519_private_key,
+    record.x25519_nonce,
+    record.x25519_authentication_tag,
     "correctpassword",
     record.salt,
     record.iterations,
-    "nada123"
+    "nada123",
+    "x25519"
 )
 
 base_point = (9).to_bytes(32, "little")
 regenerated_public_key = x25519(recovered_private_key, base_point)
 
-if regenerated_public_key == record.public_key:
+if regenerated_public_key == record.x25519_public_key:
     print("Test 2 passed: Recovered private key matches the stored public key")
 else:
     print("Test 2 failed: Recovered private key matches the stored public key")
 
 try:
     unwrap_private_key(
-        record.encrypted_private_key,
-        record.nonce,
-        record.authentication_tag,
+        record.encrypted_x25519_private_key,
+        record.x25519_nonce,
+        record.x25519_authentication_tag,
         "wrongpassword",
         record.salt,
         record.iterations,
-        "nada123"
+        "nada123",
+        "x25519"
     )
     print("Test 3 failed: Wrong password rejected")
 except ValueError:
@@ -166,7 +169,7 @@ if users["userone"].salt != users["usertwo"].salt:
 else:
     print("Test 19 failed: Each user gets a unique salt")
 
-if users["userone"].public_key != users["usertwo"].public_key:
+if users["userone"].x25519_public_key != users["usertwo"].x25519_public_key:
     print("Test 20 passed: Each user gets a unique keypair")
 else:
     print("Test 20 failed: Each user gets a unique keypair")
@@ -191,5 +194,43 @@ except ValueError:
 finally:
     signup_module.wrap_private_key = original_wrap_private_key
 
+record = users["nada123"]
+
+recovered_ed25519_seed = unwrap_private_key(
+    record.encrypted_ed25519_seed,
+    record.ed25519_nonce,
+    record.ed25519_authentication_tag,
+    "correctpassword",
+    record.salt,
+    record.iterations,
+    "nada123",
+    "ed25519"
+)
+
+regenerated_ed25519_public_key = generate_ed25519_public_key(
+    recovered_ed25519_seed
+)
+
+if regenerated_ed25519_public_key == record.ed25519_public_key:
+    print("Test 22 passed: Recovered Ed25519 seed matches the stored public key")
+else:
+    print("Test 22 failed: Recovered Ed25519 seed matches the stored public key")
+
+try:
+    unwrap_private_key(
+        record.encrypted_ed25519_seed,
+        record.ed25519_nonce,
+        record.ed25519_authentication_tag,
+        "wrongpassword",
+        record.salt,
+        record.iterations,
+        "nada123",
+        "ed25519"
+    )
+
+    print("Test 23 failed: Wrong password opened the Ed25519 seed")
+
+except ValueError:
+    print("Test 23 passed: Wrong password cannot open the Ed25519 seed")
 
 print("\nSign-up tests completed")
