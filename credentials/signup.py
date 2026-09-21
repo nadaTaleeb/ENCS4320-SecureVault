@@ -4,6 +4,9 @@ from credentials.pbkdf2 import pbkdf2_hmac_sha256
 from credentials.salt import generate_salt
 from credentials.credentialRecord import CredentialRecord
 
+from credentials.private_key_protection import wrap_private_key
+from public_key.echd import generate_keypair
+
 ITERATIONS = 2000 
 KEY_LENGTH = 32
 USERNAME_MIN_LENGTH = 3
@@ -58,14 +61,16 @@ def sign_up(username, password, users):
 
     checkPassword = pbkdf2_hmac_sha256(password,salt,ITERATIONS,KEY_LENGTH)
 
-    # UPDATE HERE: PRIVATE-KEY PROTECTION
-    # After the public/private key pair is generated, we will protect
-    # the user's private key using separate password-derived key material.
-    # We will not use checkPassword directly as the private-key
-    # protection key.
+    try:
+    # We generate the users X25519 public/private key pair.
+        private_key, public_key = generate_keypair()
+        nonce, encrypted_private_key, authentication_tag = wrap_private_key(private_key,password,salt,ITERATIONS,username)
+
+    except ValueError:
+        return False, "Unable to create account"
 
     #create credential record 
-    record = CredentialRecord(username,salt,ITERATIONS,checkPassword)
+    record = CredentialRecord(username,salt,ITERATIONS,checkPassword,public_key,encrypted_private_key,nonce,authentication_tag)
     users[username] = record
 
     return True, "Sign-up successful"

@@ -1,5 +1,3 @@
-# Testing our HMAC-SHA-256 implementation
-
 from credentials.hmac_sha256 import hmac_sha256
 
 #Standard HMAC-SHA-256 test
