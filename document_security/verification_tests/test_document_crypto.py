@@ -1,8 +1,10 @@
-# Tests for the high-level document encryption helpers.
+"""Tests for the high-level document encryption helpers."""
 
 import pytest
 
+from document_security.constants import AES_KEY_BYTES
 from document_security.document_crypto import (
+    accept_protected_document,
     build_document_aad,
     decrypt_document,
     encrypt_document,
@@ -13,7 +15,9 @@ from document_security.document_crypto import (
     serialize_protected_document,
 )
 
-from document_security.constants import AES_KEY_BYTES
+import document_security.document_freshness as document_freshness
+
+DOCUMENT_TIMESTAMP = 1_700_000_000
 
 
 def test_generate_document_key_returns_correct_size():
@@ -39,6 +43,7 @@ def test_build_document_aad_returns_expected_layout():
         document_id=document_id,
         document_version=5,
         revision_id=revision_id,
+        document_timestamp=DOCUMENT_TIMESTAMP,
         owner="nora",
         nonce=nonce,
         ciphertext_length=100,
@@ -52,6 +57,12 @@ def test_build_document_aad_returns_expected_layout():
     expected.extend(document_id)
     expected.extend((5).to_bytes(8, byteorder="big"))
     expected.extend(revision_id)
+    expected.extend(
+        DOCUMENT_TIMESTAMP.to_bytes(
+            8,
+            byteorder="big",
+        )
+    )
     expected.extend((4).to_bytes(2, byteorder="big"))
     expected.extend(b"nora")
     expected.extend(nonce)
@@ -69,6 +80,7 @@ def test_build_document_aad_is_deterministic():
         document_id=document_id,
         document_version=1,
         revision_id=revision_id,
+        document_timestamp=DOCUMENT_TIMESTAMP,
         owner="nora",
         nonce=nonce,
         ciphertext_length=50,
@@ -78,6 +90,7 @@ def test_build_document_aad_is_deterministic():
         document_id=document_id,
         document_version=1,
         revision_id=revision_id,
+        document_timestamp=DOCUMENT_TIMESTAMP,
         owner="nora",
         nonce=nonce,
         ciphertext_length=50,
@@ -95,6 +108,7 @@ def test_build_document_aad_changes_when_owner_changes():
         document_id=document_id,
         document_version=1,
         revision_id=revision_id,
+        document_timestamp=DOCUMENT_TIMESTAMP,
         owner="nora",
         nonce=nonce,
         ciphertext_length=50,
@@ -104,6 +118,7 @@ def test_build_document_aad_changes_when_owner_changes():
         document_id=document_id,
         document_version=1,
         revision_id=revision_id,
+        document_timestamp=DOCUMENT_TIMESTAMP,
         owner="alice",
         nonce=nonce,
         ciphertext_length=50,
@@ -118,6 +133,7 @@ def test_build_document_aad_rejects_wrong_document_id_length():
             document_id=bytes(15),
             document_version=1,
             revision_id=bytes(16),
+            document_timestamp=DOCUMENT_TIMESTAMP,
             owner="nora",
             nonce=bytes(12),
             ciphertext_length=50,
@@ -130,6 +146,7 @@ def test_build_document_aad_rejects_wrong_nonce_length():
             document_id=bytes(16),
             document_version=1,
             revision_id=bytes(16),
+            document_timestamp=DOCUMENT_TIMESTAMP,
             owner="nora",
             nonce=bytes(11),
             ciphertext_length=50,
@@ -142,6 +159,20 @@ def test_build_document_aad_rejects_negative_version():
             document_id=bytes(16),
             document_version=-1,
             revision_id=bytes(16),
+            document_timestamp=DOCUMENT_TIMESTAMP,
+            owner="nora",
+            nonce=bytes(12),
+            ciphertext_length=50,
+        )
+
+
+def test_build_document_aad_rejects_negative_timestamp():
+    with pytest.raises(ValueError):
+        build_document_aad(
+            document_id=bytes(16),
+            document_version=1,
+            revision_id=bytes(16),
+            document_timestamp=-1,
             owner="nora",
             nonce=bytes(12),
             ciphertext_length=50,
@@ -154,6 +185,7 @@ def test_build_document_aad_rejects_empty_owner():
             document_id=bytes(16),
             document_version=1,
             revision_id=bytes(16),
+            document_timestamp=DOCUMENT_TIMESTAMP,
             owner="",
             nonce=bytes(12),
             ciphertext_length=50,
@@ -170,16 +202,15 @@ def test_encrypt_document_returns_protected_values():
         document_id=bytes(16),
         document_version=1,
         revision_id=bytes([1] * 16),
+        document_timestamp=DOCUMENT_TIMESTAMP,
         owner="nora",
     )
 
     assert isinstance(nonce, bytes)
     assert len(nonce) == 12
-
     assert isinstance(ciphertext, bytes)
     assert len(ciphertext) == len(plaintext)
     assert ciphertext != plaintext
-
     assert isinstance(authentication_tag, bytes)
     assert len(authentication_tag) == 16
 
@@ -187,7 +218,6 @@ def test_encrypt_document_returns_protected_values():
 def test_document_encryption_round_trip():
     document_key = bytes(range(16))
     plaintext = b"This is Nora's protected document."
-
     document_id = bytes(16)
     revision_id = bytes([1] * 16)
 
@@ -197,6 +227,7 @@ def test_document_encryption_round_trip():
         document_id=document_id,
         document_version=1,
         revision_id=revision_id,
+        document_timestamp=DOCUMENT_TIMESTAMP,
         owner="nora",
     )
 
@@ -208,6 +239,7 @@ def test_document_encryption_round_trip():
         document_id=document_id,
         document_version=1,
         revision_id=revision_id,
+        document_timestamp=DOCUMENT_TIMESTAMP,
         owner="nora",
     )
 
@@ -217,7 +249,6 @@ def test_document_encryption_round_trip():
 def test_decrypt_document_rejects_modified_ciphertext():
     document_key = bytes(range(16))
     plaintext = b"This is Nora's protected document."
-
     document_id = bytes(16)
     revision_id = bytes([1] * 16)
 
@@ -227,11 +258,12 @@ def test_decrypt_document_rejects_modified_ciphertext():
         document_id=document_id,
         document_version=1,
         revision_id=revision_id,
+        document_timestamp=DOCUMENT_TIMESTAMP,
         owner="nora",
     )
 
     modified_ciphertext = bytearray(ciphertext)
-    modified_ciphertext[0] = modified_ciphertext[0] ^ 1
+    modified_ciphertext[0] ^= 1
 
     with pytest.raises(ValueError):
         decrypt_document(
@@ -242,6 +274,7 @@ def test_decrypt_document_rejects_modified_ciphertext():
             document_id=document_id,
             document_version=1,
             revision_id=revision_id,
+            document_timestamp=DOCUMENT_TIMESTAMP,
             owner="nora",
         )
 
@@ -249,7 +282,6 @@ def test_decrypt_document_rejects_modified_ciphertext():
 def test_decrypt_document_rejects_modified_owner():
     document_key = bytes(range(16))
     plaintext = b"This is Nora's protected document."
-
     document_id = bytes(16)
     revision_id = bytes([1] * 16)
 
@@ -259,6 +291,7 @@ def test_decrypt_document_rejects_modified_owner():
         document_id=document_id,
         document_version=1,
         revision_id=revision_id,
+        document_timestamp=DOCUMENT_TIMESTAMP,
         owner="nora",
     )
 
@@ -271,12 +304,12 @@ def test_decrypt_document_rejects_modified_owner():
             document_id=document_id,
             document_version=1,
             revision_id=revision_id,
+            document_timestamp=DOCUMENT_TIMESTAMP,
             owner="alice",
         )
 
 
 def test_decrypt_document_rejects_modified_authentication_tag():
-    # Decryption must fail when the authentication tag is modified.
     document_key = generate_document_key()
     document_id = bytes(range(16))
     revision_id = bytes(range(16, 32))
@@ -288,28 +321,28 @@ def test_decrypt_document_rejects_modified_authentication_tag():
         document_id=document_id,
         document_version=1,
         revision_id=revision_id,
+        document_timestamp=DOCUMENT_TIMESTAMP,
         owner="nora",
     )
 
     modified_tag = bytearray(authentication_tag)
-    modified_tag[0] = modified_tag[0] ^ 1
-    modified_tag = bytes(modified_tag)
+    modified_tag[0] ^= 1
 
     with pytest.raises(ValueError):
         decrypt_document(
             document_key=document_key,
             nonce=nonce,
             ciphertext=ciphertext,
-            authentication_tag=modified_tag,
+            authentication_tag=bytes(modified_tag),
             document_id=document_id,
             document_version=1,
             revision_id=revision_id,
+            document_timestamp=DOCUMENT_TIMESTAMP,
             owner="nora",
         )
 
 
 def test_serialize_protected_document_returns_expected_bytes():
-    # The stored object must contain AAD, ciphertext, and authentication tag.
     document_id = bytes(16)
     revision_id = bytes([1] * 16)
     nonce = bytes([2] * 12)
@@ -320,6 +353,7 @@ def test_serialize_protected_document_returns_expected_bytes():
         document_id=document_id,
         document_version=1,
         revision_id=revision_id,
+        document_timestamp=DOCUMENT_TIMESTAMP,
         owner="nora",
         nonce=nonce,
         ciphertext=ciphertext,
@@ -330,27 +364,24 @@ def test_serialize_protected_document_returns_expected_bytes():
         document_id=document_id,
         document_version=1,
         revision_id=revision_id,
+        document_timestamp=DOCUMENT_TIMESTAMP,
         owner="nora",
         nonce=nonce,
         ciphertext_length=len(ciphertext),
     )
 
-    expected = (
-        aad
-        + ciphertext
-        + authentication_tag
-    )
+    expected = aad + ciphertext + authentication_tag
 
     assert protected_document == expected
 
 
 def test_serialize_protected_document_rejects_wrong_tag_length():
-    # A protected document must contain a complete 16-byte GCM tag.
     with pytest.raises(ValueError):
         serialize_protected_document(
             document_id=bytes(16),
             document_version=1,
             revision_id=bytes([1] * 16),
+            document_timestamp=DOCUMENT_TIMESTAMP,
             owner="nora",
             nonce=bytes(12),
             ciphertext=b"encrypted document",
@@ -359,7 +390,6 @@ def test_serialize_protected_document_rejects_wrong_tag_length():
 
 
 def test_parse_protected_document_returns_original_fields():
-    # Parsing must recover every field stored by the serializer.
     document_id = bytes(range(16))
     revision_id = bytes(range(16, 32))
     nonce = bytes(range(32, 44))
@@ -370,57 +400,50 @@ def test_parse_protected_document_returns_original_fields():
         document_id=document_id,
         document_version=5,
         revision_id=revision_id,
+        document_timestamp=DOCUMENT_TIMESTAMP,
         owner="nora",
         nonce=nonce,
         ciphertext=ciphertext,
         authentication_tag=authentication_tag,
     )
 
-    parsed = parse_protected_document(
-        protected_document
-    )
+    parsed = parse_protected_document(protected_document)
 
     assert parsed["document_id"] == document_id
     assert parsed["document_version"] == 5
     assert parsed["revision_id"] == revision_id
+    assert parsed["document_timestamp"] == DOCUMENT_TIMESTAMP
     assert parsed["owner"] == "nora"
     assert parsed["nonce"] == nonce
     assert parsed["ciphertext"] == ciphertext
-    assert (
-        parsed["authentication_tag"]
-        == authentication_tag
-    )
+    assert parsed["authentication_tag"] == authentication_tag
 
 
 def test_parse_protected_document_rejects_short_input():
-    # Parsing must reject an incomplete protected document.
     with pytest.raises(ValueError):
         parse_protected_document(bytes(20))
 
 
 def test_parse_protected_document_rejects_wrong_protocol_version():
-    # Parsing must reject unsupported protocol versions.
     protected_document = bytearray(
         serialize_protected_document(
             document_id=bytes(16),
             document_version=1,
             revision_id=bytes([1] * 16),
+            document_timestamp=DOCUMENT_TIMESTAMP,
             owner="nora",
             nonce=bytes(12),
             ciphertext=b"encrypted document",
             authentication_tag=bytes(16),
         )
     )
-
     protected_document[0] = 99
 
     with pytest.raises(ValueError):
-        parse_protected_document(
-            bytes(protected_document)
-        )
+        parse_protected_document(bytes(protected_document))
+
 
 def test_protect_document_returns_complete_stored_object():
-    # Protection must return one parseable encrypted document object.
     document_key = bytes(range(16))
     plaintext = b"This is Nora's protected document."
     document_id = bytes(range(16))
@@ -432,17 +455,17 @@ def test_protect_document_returns_complete_stored_object():
         document_id=document_id,
         document_version=5,
         revision_id=revision_id,
+        document_timestamp=DOCUMENT_TIMESTAMP,
         owner="nora",
     )
 
-    parsed = parse_protected_document(
-        protected_document
-    )
+    parsed = parse_protected_document(protected_document)
 
     assert isinstance(protected_document, bytes)
     assert parsed["document_id"] == document_id
     assert parsed["document_version"] == 5
     assert parsed["revision_id"] == revision_id
+    assert parsed["document_timestamp"] == DOCUMENT_TIMESTAMP
     assert parsed["owner"] == "nora"
     assert len(parsed["nonce"]) == 12
     assert parsed["ciphertext"] != plaintext
@@ -450,9 +473,7 @@ def test_protect_document_returns_complete_stored_object():
     assert len(parsed["authentication_tag"]) == 16
 
 
-
 def test_open_protected_document_returns_verified_plaintext():
-    # Opening must recover the plaintext and authenticated metadata.
     document_key = bytes(range(16))
     plaintext = b"This is Nora's protected document."
     document_id = bytes(range(16))
@@ -464,6 +485,7 @@ def test_open_protected_document_returns_verified_plaintext():
         document_id=document_id,
         document_version=5,
         revision_id=revision_id,
+        document_timestamp=DOCUMENT_TIMESTAMP,
         owner="nora",
     )
 
@@ -475,58 +497,44 @@ def test_open_protected_document_returns_verified_plaintext():
     assert opened_document["document_id"] == document_id
     assert opened_document["document_version"] == 5
     assert opened_document["revision_id"] == revision_id
+    assert opened_document["document_timestamp"] == DOCUMENT_TIMESTAMP
     assert opened_document["owner"] == "nora"
     assert opened_document["plaintext"] == plaintext
 
 
 def test_open_protected_document_rejects_modified_ciphertext():
-    # Opening must fail when a ciphertext byte is modified.
     document_key = bytes(range(16))
-
     protected_document = protect_document(
         document_key=document_key,
         plaintext=b"Confidential document contents",
         document_id=bytes(16),
         document_version=1,
         revision_id=bytes([1] * 16),
+        document_timestamp=DOCUMENT_TIMESTAMP,
         owner="nora",
     )
 
-    modified_document = bytearray(
-        protected_document
-    )
-
-    ciphertext_byte_position = (
-        len(modified_document)
-        - 16
-        - 1
-    )
-
-    modified_document[ciphertext_byte_position] = (
-        modified_document[ciphertext_byte_position]
-        ^ 1
-    )
+    modified_document = bytearray(protected_document)
+    ciphertext_byte_position = len(modified_document) - 16 - 1
+    modified_document[ciphertext_byte_position] ^= 1
 
     with pytest.raises(ValueError):
         open_protected_document(
             document_key=document_key,
-            protected_document=bytes(
-                modified_document
-            ),
+            protected_document=bytes(modified_document),
         )
 
 
 def test_open_protected_document_rejects_wrong_key():
-    # Opening must fail when a different document key is supplied.
     correct_key = bytes(range(16))
     wrong_key = bytes(range(1, 17))
-
     protected_document = protect_document(
         document_key=correct_key,
         plaintext=b"Confidential document contents",
         document_id=bytes(16),
         document_version=1,
         revision_id=bytes([1] * 16),
+        document_timestamp=DOCUMENT_TIMESTAMP,
         owner="nora",
     )
 
@@ -536,165 +544,141 @@ def test_open_protected_document_rejects_wrong_key():
             protected_document=protected_document,
         )
 
-def test_open_protected_document_rejects_modified_document_id():
-    # Opening must fail when the authenticated document ID is modified.
-    document_key = bytes(range(16))
 
+def test_open_protected_document_rejects_modified_document_id():
+    document_key = bytes(range(16))
     protected_document = protect_document(
         document_key=document_key,
         plaintext=b"Confidential document contents",
         document_id=bytes(16),
         document_version=1,
         revision_id=bytes([1] * 16),
+        document_timestamp=DOCUMENT_TIMESTAMP,
         owner="nora",
     )
 
-    modified_document = bytearray(
-        protected_document
-    )
-
+    modified_document = bytearray(protected_document)
     document_id_position = 3
-
-    modified_document[document_id_position] = (
-        modified_document[document_id_position]
-        ^ 1
-    )
+    modified_document[document_id_position] ^= 1
 
     with pytest.raises(ValueError):
         open_protected_document(
             document_key=document_key,
-            protected_document=bytes(
-                modified_document
-            ),
+            protected_document=bytes(modified_document),
         )
 
 
 def test_open_protected_document_rejects_modified_version():
-    # Opening must fail when the authenticated document version is modified.
     document_key = bytes(range(16))
-
     protected_document = protect_document(
         document_key=document_key,
         plaintext=b"Confidential document contents",
         document_id=bytes(16),
         document_version=1,
         revision_id=bytes([1] * 16),
+        document_timestamp=DOCUMENT_TIMESTAMP,
         owner="nora",
     )
 
-    modified_document = bytearray(
-        protected_document
-    )
-
-    document_version_position = (
-        3
-        + 16
-    )
-
-    modified_document[document_version_position] = (
-        modified_document[document_version_position]
-        ^ 1
-    )
+    modified_document = bytearray(protected_document)
+    document_version_position = 3 + 16
+    modified_document[document_version_position] ^= 1
 
     with pytest.raises(ValueError):
         open_protected_document(
             document_key=document_key,
-            protected_document=bytes(
-                modified_document
-            ),
+            protected_document=bytes(modified_document),
         )
 
 
 def test_open_protected_document_rejects_modified_revision_id():
-    # Opening must fail when the authenticated revision ID is modified.
     document_key = bytes(range(16))
-
     protected_document = protect_document(
         document_key=document_key,
         plaintext=b"Confidential document contents",
         document_id=bytes(16),
         document_version=1,
         revision_id=bytes([1] * 16),
+        document_timestamp=DOCUMENT_TIMESTAMP,
         owner="nora",
     )
 
-    modified_document = bytearray(
-        protected_document
-    )
-
-    revision_id_position = (
-        3
-        + 16
-        + 8
-    )
-
-    modified_document[revision_id_position] = (
-        modified_document[revision_id_position]
-        ^ 1
-    )
+    modified_document = bytearray(protected_document)
+    revision_id_position = 3 + 16 + 8
+    modified_document[revision_id_position] ^= 1
 
     with pytest.raises(ValueError):
         open_protected_document(
             document_key=document_key,
-            protected_document=bytes(
-                modified_document
-            ),
+            protected_document=bytes(modified_document),
         )
 
 
-def test_open_protected_document_rejects_modified_nonce():
-    # Opening must fail when the authenticated GCM nonce is modified.
+def test_open_protected_document_rejects_modified_timestamp():
     document_key = bytes(range(16))
-    owner = "nora"
-
     protected_document = protect_document(
         document_key=document_key,
         plaintext=b"Confidential document contents",
         document_id=bytes(16),
         document_version=1,
         revision_id=bytes([1] * 16),
+        document_timestamp=DOCUMENT_TIMESTAMP,
+        owner="nora",
+    )
+
+    modified_document = bytearray(protected_document)
+    document_timestamp_position = 3 + 16 + 8 + 16
+    modified_document[document_timestamp_position] ^= 1
+
+    with pytest.raises(ValueError):
+        open_protected_document(
+            document_key=document_key,
+            protected_document=bytes(modified_document),
+        )
+
+
+def test_open_protected_document_rejects_modified_nonce():
+    document_key = bytes(range(16))
+    owner = "nora"
+    protected_document = protect_document(
+        document_key=document_key,
+        plaintext=b"Confidential document contents",
+        document_id=bytes(16),
+        document_version=1,
+        revision_id=bytes([1] * 16),
+        document_timestamp=DOCUMENT_TIMESTAMP,
         owner=owner,
     )
 
-    modified_document = bytearray(
-        protected_document
-    )
-
+    modified_document = bytearray(protected_document)
     owner_bytes = owner.encode("utf-8")
-
     nonce_position = (
         3
         + 16
         + 8
         + 16
+        + 8
         + 2
         + len(owner_bytes)
     )
-
-    modified_document[nonce_position] = (
-        modified_document[nonce_position]
-        ^ 1
-    )
+    modified_document[nonce_position] ^= 1
 
     with pytest.raises(ValueError):
         open_protected_document(
             document_key=document_key,
-            protected_document=bytes(
-                modified_document
-            ),
+            protected_document=bytes(modified_document),
         )
 
 
 def test_protected_document_supports_empty_plaintext():
-    # An empty document must still be authenticated and recoverable.
     document_key = bytes(range(16))
-
     protected_document = protect_document(
         document_key=document_key,
         plaintext=b"",
         document_id=bytes(16),
         document_version=1,
         revision_id=bytes([1] * 16),
+        document_timestamp=DOCUMENT_TIMESTAMP,
         owner="nora",
     )
 
@@ -707,15 +691,14 @@ def test_protected_document_supports_empty_plaintext():
 
 
 def test_protected_document_supports_arabic_owner():
-    # UTF-8 owner names must survive protection and parsing.
     document_key = bytes(range(16))
-
     protected_document = protect_document(
         document_key=document_key,
         plaintext=b"Arabic owner test",
         document_id=bytes(16),
         document_version=1,
         revision_id=bytes([1] * 16),
+        document_timestamp=DOCUMENT_TIMESTAMP,
         owner="نورا",
     )
 
@@ -725,88 +708,71 @@ def test_protected_document_supports_arabic_owner():
     )
 
     assert opened_document["owner"] == "نورا"
-    assert (
-        opened_document["plaintext"]
-        == b"Arabic owner test"
-    )
+    assert opened_document["plaintext"] == b"Arabic owner test"
 
 
 def test_parse_protected_document_rejects_extra_bytes():
-    # Parsing must reject unrecognized bytes after the authentication tag.
     protected_document = serialize_protected_document(
         document_id=bytes(16),
         document_version=1,
         revision_id=bytes([1] * 16),
+        document_timestamp=DOCUMENT_TIMESTAMP,
         owner="nora",
         nonce=bytes(12),
         ciphertext=b"encrypted document",
         authentication_tag=bytes(16),
     )
 
-    protected_document_with_extra_byte = (
-        protected_document
-        + bytes([0])
-    )
-
     with pytest.raises(ValueError):
-        parse_protected_document(
-            protected_document_with_extra_byte
-        )
+        parse_protected_document(protected_document + bytes([0]))
 
 
 def test_parse_protected_document_rejects_wrong_object_type():
-    # Parsing must reject objects that are not protected documents.
     protected_document = bytearray(
         serialize_protected_document(
             document_id=bytes(16),
             document_version=1,
             revision_id=bytes([1] * 16),
+            document_timestamp=DOCUMENT_TIMESTAMP,
             owner="nora",
             nonce=bytes(12),
             ciphertext=b"encrypted document",
             authentication_tag=bytes(16),
         )
     )
-
     protected_document[1] = 99
 
     with pytest.raises(ValueError):
-        parse_protected_document(
-            bytes(protected_document)
-        )
+        parse_protected_document(bytes(protected_document))
 
 
 def test_parse_protected_document_rejects_wrong_algorithm():
-    # Parsing must reject unsupported encryption algorithm identifiers.
     protected_document = bytearray(
         serialize_protected_document(
             document_id=bytes(16),
             document_version=1,
             revision_id=bytes([1] * 16),
+            document_timestamp=DOCUMENT_TIMESTAMP,
             owner="nora",
             nonce=bytes(12),
             ciphertext=b"encrypted document",
             authentication_tag=bytes(16),
         )
     )
-
     protected_document[2] = 99
 
     with pytest.raises(ValueError):
-        parse_protected_document(
-            bytes(protected_document)
-        )
+        parse_protected_document(bytes(protected_document))
 
 
 def test_parse_protected_document_rejects_modified_ciphertext_length():
-    # Parsing must reject a modified ciphertext-length field.
     owner = "nora"
-
     protected_document = bytearray(
         serialize_protected_document(
             document_id=bytes(16),
             document_version=1,
             revision_id=bytes([1] * 16),
+            document_timestamp=DOCUMENT_TIMESTAMP,
             owner=owner,
             nonce=bytes(12),
             ciphertext=b"encrypted document",
@@ -815,32 +781,178 @@ def test_parse_protected_document_rejects_modified_ciphertext_length():
     )
 
     owner_bytes = owner.encode("utf-8")
-
     ciphertext_length_position = (
         3
         + 16
         + 8
         + 16
+        + 8
         + 2
         + len(owner_bytes)
         + 12
     )
+    final_length_byte_position = ciphertext_length_position + 7
+    protected_document[final_length_byte_position] ^= 1
 
-    final_length_byte_position = (
-        ciphertext_length_position
-        + 7
+    with pytest.raises(ValueError):
+        parse_protected_document(bytes(protected_document))
+
+def test_accept_protected_document_accepts_fresh_document(
+    tmp_path,
+    monkeypatch,
+):
+    state_file = tmp_path / "document_freshness_state.json"
+
+    monkeypatch.setattr(
+        document_freshness,
+        "STATE_FILE",
+        str(state_file),
     )
 
-    protected_document[
-        final_length_byte_position
-    ] = (
-        protected_document[
-            final_length_byte_position
-        ]
-        ^ 1
+    document_key = bytes(range(16))
+    plaintext = b"Fresh protected document"
+
+    protected_document = protect_document(
+        document_key=document_key,
+        plaintext=plaintext,
+        document_id=bytes(16),
+        document_version=1,
+        revision_id=bytes([1] * 16),
+        document_timestamp=DOCUMENT_TIMESTAMP,
+        owner="nora",
+    )
+
+    opened_document = accept_protected_document(
+        document_key=document_key,
+        protected_document=protected_document,
+    )
+
+    assert opened_document["plaintext"] == plaintext
+    assert opened_document["document_version"] == 1
+
+
+def test_accept_protected_document_rejects_replay(
+    tmp_path,
+    monkeypatch,
+):
+    state_file = tmp_path / "document_freshness_state.json"
+
+    monkeypatch.setattr(
+        document_freshness,
+        "STATE_FILE",
+        str(state_file),
+    )
+
+    document_key = bytes(range(16))
+
+    protected_document = protect_document(
+        document_key=document_key,
+        plaintext=b"Protected document",
+        document_id=bytes(16),
+        document_version=1,
+        revision_id=bytes([1] * 16),
+        document_timestamp=DOCUMENT_TIMESTAMP,
+        owner="nora",
+    )
+
+    accept_protected_document(
+        document_key=document_key,
+        protected_document=protected_document,
     )
 
     with pytest.raises(ValueError):
-        parse_protected_document(
-            bytes(protected_document)
+        accept_protected_document(
+            document_key=document_key,
+            protected_document=protected_document,
         )
+
+
+def test_accept_protected_document_accepts_newer_version(
+    tmp_path,
+    monkeypatch,
+):
+    state_file = tmp_path / "document_freshness_state.json"
+
+    monkeypatch.setattr(
+        document_freshness,
+        "STATE_FILE",
+        str(state_file),
+    )
+
+    document_key = bytes(range(16))
+    document_id = bytes(16)
+
+    first_document = protect_document(
+        document_key=document_key,
+        plaintext=b"Version one",
+        document_id=document_id,
+        document_version=1,
+        revision_id=bytes([1] * 16),
+        document_timestamp=DOCUMENT_TIMESTAMP,
+        owner="nora",
+    )
+
+    second_document = protect_document(
+        document_key=document_key,
+        plaintext=b"Version two",
+        document_id=document_id,
+        document_version=2,
+        revision_id=bytes([2] * 16),
+        document_timestamp=DOCUMENT_TIMESTAMP + 1,
+        owner="nora",
+    )
+
+    accept_protected_document(
+        document_key=document_key,
+        protected_document=first_document,
+    )
+
+    opened_document = accept_protected_document(
+        document_key=document_key,
+        protected_document=second_document,
+    )
+
+    assert opened_document["document_version"] == 2
+    assert opened_document["plaintext"] == b"Version two"
+
+
+def test_failed_authentication_does_not_commit_freshness(
+    tmp_path,
+    monkeypatch,
+):
+    state_file = tmp_path / "document_freshness_state.json"
+
+    monkeypatch.setattr(
+        document_freshness,
+        "STATE_FILE",
+        str(state_file),
+    )
+
+    document_key = bytes(range(16))
+
+    protected_document = protect_document(
+        document_key=document_key,
+        plaintext=b"Authentic document",
+        document_id=bytes(16),
+        document_version=1,
+        revision_id=bytes([1] * 16),
+        document_timestamp=DOCUMENT_TIMESTAMP,
+        owner="nora",
+    )
+
+    modified_document = bytearray(protected_document)
+    ciphertext_position = len(modified_document) - 16 - 1
+    modified_document[ciphertext_position] ^= 1
+
+    with pytest.raises(ValueError):
+        accept_protected_document(
+            document_key=document_key,
+            protected_document=bytes(modified_document),
+        )
+
+    opened_document = accept_protected_document(
+        document_key=document_key,
+        protected_document=protected_document,
+    )
+
+    assert opened_document["plaintext"] == b"Authentic document"
