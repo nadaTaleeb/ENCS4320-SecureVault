@@ -15,7 +15,7 @@ from document_security.document_crypto import (
     serialize_protected_document,
 )
 
-import document_security.document_freshness as document_freshness
+import anti_replay_and_document_freshness.document_freshness as document_freshness
 
 DOCUMENT_TIMESTAMP = 1_700_000_000
 

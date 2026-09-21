@@ -19,7 +19,7 @@ from document_security.constants import (
     REVISION_ID_BYTES,
 )
 
-from document_security.document_freshness import (
+from anti_replay_and_document_freshness.document_freshness import (
     check_document_freshness,
     commit_document_freshness,
 )

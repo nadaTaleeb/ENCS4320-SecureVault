@@ -1,6 +1,6 @@
 # Tests for persistent document freshness protection.
 
-import document_security.document_freshness as freshness
+import anti_replay_and_document_freshness.document_freshness as freshness
 
 
 def configure_test_state_file(
