@@ -1,4 +1,4 @@
-from Curve25519 import x25519
+from public_key.Curve25519 import x25519
 import os
 
 def generate_keypair():

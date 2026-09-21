@@ -12,7 +12,6 @@ MAX_DELAY = 8
 #We store failed attempts for each username
 login_attempts = {}
 
-
 #We compare all bytes without stopping at the first difference
 def constant_time_compare(value1, value2):
     if len(value1) != len(value2):
