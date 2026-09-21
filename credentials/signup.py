@@ -1,11 +1,12 @@
 import re
-
+import os
 from credentials.pbkdf2 import pbkdf2_hmac_sha256
 from credentials.salt import generate_salt
 from credentials.credentialRecord import CredentialRecord
 
 from credentials.private_key_protection import wrap_private_key
-from public_key.echd import generate_keypair
+from public_key.echd import generate_keypair  as generate_x25519_keypair
+from public_key.ed25519 import generate_keypair as generate_ed25519_keypair
 
 ITERATIONS = 2000 
 KEY_LENGTH = 32
@@ -62,15 +63,48 @@ def sign_up(username, password, users):
     checkPassword = pbkdf2_hmac_sha256(password,salt,ITERATIONS,KEY_LENGTH)
 
     try:
-    # We generate the users X25519 public/private key pair.
-        private_key, public_key = generate_keypair()
-        nonce, encrypted_private_key, authentication_tag = wrap_private_key(private_key,password,salt,ITERATIONS,username)
+        # We generate the user's X25519 public/private key pair.
+        x25519_private_key, x25519_public_key = generate_x25519_keypair()
+
+        # We protect X25519 private key
+        x25519_nonce, encrypted_x25519_private_key, x25519_authentication_tag = wrap_private_key(
+            x25519_private_key,
+            password,
+            salt,
+            ITERATIONS,
+            username,
+            "x25519"
+        )
+        ed25519_seed = os.urandom(32)
+        ed25519_public_key = generate_ed25519_keypair(ed25519_seed)
+
+        # We protect Ed25519 signing seed separately.
+        ed25519_nonce, encrypted_ed25519_seed, ed25519_authentication_tag = wrap_private_key(
+            ed25519_seed,
+            password,
+            salt,
+            ITERATIONS,
+            username,
+            "ed25519"
+        )
 
     except ValueError:
         return False, "Unable to create account"
 
     #create credential record 
-    record = CredentialRecord(username,salt,ITERATIONS,checkPassword,public_key,encrypted_private_key,nonce,authentication_tag)
+    record = CredentialRecord(
+    username,
+    salt,
+    ITERATIONS,
+    checkPassword,
+    x25519_public_key,
+    encrypted_x25519_private_key,
+    x25519_nonce,
+    x25519_authentication_tag,
+    ed25519_public_key,
+    encrypted_ed25519_seed,
+    ed25519_nonce,
+    ed25519_authentication_tag
+    )
     users[username] = record
-
     return True, "Sign-up successful"
