@@ -1,14 +1,11 @@
 import sys
 import os
-from document_security.constants import AES_KEY_BYTES
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
-
 import json
-
-from echd import x25519, generate_keypair as x25519_keygen
+from echd import x25519, generate_keypair as x_keygen
 from hkdf import hkdf
 from ed25519 import sign, verify
-from document_security.GCM import gcm_encrypt, gcm_decrypt   
+from document_security.GCM import gcm_encrypt, gcm_decrypt
 
 
 # Constants
@@ -16,8 +13,31 @@ from document_security.GCM import gcm_encrypt, gcm_decrypt
 WRAP_INFO = b"SecureVault-v1-wrap"
 NONCE_LEN = 12
 TAG_LEN = 16
+WRAP_KEY_LEN = 16       # AES-128 key
+CONTENT_KEY_LEN = 32
 MAX_WRAP_AGE_SECONDS = 300
-KEY_LEN = AES_KEY_BYTES
+
+
+
+def _aad_for(sender_id, recipient_id, document_id, timestamp):
+
+    return (
+        sender_id.encode() + b"|" +
+        recipient_id.encode() + b"|" +
+        document_id.encode() + b"|" +
+        str(timestamp).encode()
+    )
+
+
+def canonical_bytes(wrap):
+
+    fields = {k: wrap[k] for k in sorted(wrap) if k != "signature"}
+    return json.dumps(fields, sort_keys=True, separators=(",", ":")).encode()
+
+
+class WrapError(Exception):
+    pass
+
 
 # Sender side
 
@@ -31,14 +51,17 @@ def wrap_content_key(
     timestamp,
 ):
 
+    if len(content_key) != CONTENT_KEY_LEN:
+        raise ValueError(f"content_key must be {CONTENT_KEY_LEN} bytes")
+
     # 1. Fresh ephemeral X25519 keypair
-    eph_priv, eph_pub = x25519_keygen()
+    eph_priv, eph_pub = x_keygen()
 
     # 2. Shared secret and wrap key
     raw = x25519(eph_priv, recipient_public_key)
     if raw == b"\x00" * 32:
         raise ValueError("X25519 produced all-zero output")
-    wrap_key = hkdf(raw, KEY_LEN, salt=None, info=WRAP_INFO)
+    wrap_key = hkdf(raw, WRAP_KEY_LEN, salt=None, info=WRAP_INFO)
 
     # 3. Encrypt the content key under the wrap key
     nonce = os.urandom(NONCE_LEN)
@@ -57,7 +80,7 @@ def wrap_content_key(
         "timestamp": timestamp,
     }
 
-    # 5. Sign the canonical bytes with the sender's Ed25519 key
+    # 5. Sign the canonical bytes
     msg = canonical_bytes(wrap)
     signature = sign(sender_signing_seed, msg)
     wrap["signature"] = signature.hex()
@@ -65,26 +88,7 @@ def wrap_content_key(
     return wrap
 
 
-def _aad_for(sender_id, recipient_id, document_id, timestamp):
-    return (
-        sender_id.encode() + b"|" +
-        recipient_id.encode() + b"|" +
-        document_id.encode() + b"|" +
-        str(timestamp).encode()
-    )
-
-
-def canonical_bytes(wrap):
-    fields = {k: wrap[k] for k in sorted(wrap) if k != "signature"}
-    return json.dumps(fields, sort_keys=True, separators=(",", ":")).encode()
-
-
 # Recipient side
-
-
-class WrapError(Exception):
-    pass
-
 
 def unwrap_content_key(
     wrap,
@@ -129,10 +133,9 @@ def unwrap_content_key(
     raw = x25519(recipient_private_key, eph_pub)
     if raw == b"\x00" * 32:
         raise WrapError("X25519 produced all-zero output")
+    wrap_key = hkdf(raw, WRAP_KEY_LEN, salt=None, info=WRAP_INFO)
 
-    wrap_key = hkdf(raw, KEY_LEN, salt=None, info=WRAP_INFO)
-
-    # 6. Decrypt the content key
+    # 6. Decode nonce, ciphertext, tag
     try:
         nonce = bytes.fromhex(wrap["nonce"])
         ct    = bytes.fromhex(wrap["ct"])
@@ -148,12 +151,13 @@ def unwrap_content_key(
     aad = _aad_for(wrap["sender"], wrap["recipient"],
                    wrap["document"], wrap["timestamp"])
 
+    # 7. Decrypt (raises on authentication failure)
     try:
         content_key = gcm_decrypt(wrap_key, nonce, ct, tag, aad)
     except Exception:
         raise WrapError("AES-GCM authentication failed")
 
-    if len(content_key) != AES_KEY_BYTES:
+    if len(content_key) != CONTENT_KEY_LEN:
         raise WrapError("decrypted content key has wrong length")
 
     return content_key
