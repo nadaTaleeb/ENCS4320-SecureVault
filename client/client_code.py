@@ -1,8 +1,15 @@
 import requests
 import time
 from getpass import getpass
-
-
+import os 
+from credentials.private_key_protection import unwrap_private_key
+from public_key.ed25519 import sign as ed25519_sign
+from document_security.constants import INITIAL_DOCUMENT_VERSION
+from document_security.document_crypto import (
+    generate_document_key,
+    protect_document,
+    open_protected_document,
+)
 LINE = "=" * 65
 SERVER_URL = "http://127.0.0.1:5000"
 
@@ -10,7 +17,6 @@ SERVER_URL = "http://127.0.0.1:5000"
 # -----------------------------------------------------------------
 # Banner
 # -----------------------------------------------------------------
-
 def banner(title):
     print("\n" + LINE)
     print(title.center(65))
@@ -21,29 +27,19 @@ def banner(title):
 # Send Request
 # -----------------------------------------------------------------
 
-def send_request(
-    method,
-    endpoint,
-    json_body=None,
-    session_token=None,
-    headers=None
-):
+def send_request(method,endpoint,json_body=None,session_token=None,headers=None,extra_headers=None):
     url = SERVER_URL + endpoint
-
     if headers is None:
         headers = {}
 
     if session_token is not None:
         headers["Authorization"] = "Bearer " + session_token
 
+    if extra_headers is not None:             
+        headers.update(extra_headers) 
+
     try:
-        response = requests.request(
-            method,
-            url,
-            json=json_body,
-            headers=headers,
-            timeout=10
-        )
+        response = requests.request(method,url,json=json_body,headers=headers,timeout=10  )
 
     except requests.exceptions.RequestException:
         return {
@@ -86,14 +82,10 @@ def check_server():
     )
 
     if not reply.get("success", False):
-        print(
-            "Unable to connect to SecureVault server."
-        )
+        print( "Unable to connect to SecureVault server.")
         return False
 
-    print(
-        "Connected to SecureVault server successfully."
-    )
+    print("Connected to SecureVault server successfully.")
 
     return True
 
@@ -118,20 +110,10 @@ def signup_menu():
     )
 
     print("\n" + "-" * 65)
-
-    print(
-        reply.get(
-            "message",
-            "Unable to create account"
-        )
-    )
-
+    print(reply.get("message","Unable to create account"))
     print("-" * 65)
 
-    return reply.get(
-        "success",
-        False
-    )
+    return reply.get("success",False )
 
 
 # -----------------------------------------------------------------
@@ -140,55 +122,64 @@ def signup_menu():
 
 def login_menu():
     banner("2. LOGIN")
-
     username = input("Username: ")
     password = getpass("Password: ")
 
-    reply = send_request(
-        "POST",
-        "/login",
-        {
-            "username": username,
-            "password": password,
-        }
-    )
+    reply = send_request("POST", "/login", {
+        "username": username,
+        "password": password
+    })
 
     print("\n" + "-" * 65)
-
-    print(
-        reply.get(
-            "message",
-            "Invalid username or password"
-        )
-    )
-
+    print(reply.get("message", "Invalid username or password"))
     print("-" * 65)
 
     if not reply.get("success", False):
         return False
 
-    session_token = reply.get(
-        "session_token"
-    )
-
+    session_token = reply.get("session_token")
     if not isinstance(session_token, str):
-        print(
-            "Invalid session response from server."
-        )
+        print("Invalid session response from server.")
         return False
 
-    logged_in_menu(
-        username.strip().lower(),
-        session_token
-    )
+    try:
+        salt = bytes.fromhex(reply["salt"])
+        iterations = reply["iterations"]
 
+        x25519_private_key = unwrap_private_key(
+            bytes.fromhex(reply["encrypted_x25519_private_key"]),
+            bytes.fromhex(reply["x25519_nonce"]),
+            bytes.fromhex(reply["x25519_authentication_tag"]),
+            password, salt, iterations, username, key_type="x25519"
+        )
+
+        ed25519_seed = unwrap_private_key(
+            bytes.fromhex(reply["encrypted_ed25519_seed"]),
+            bytes.fromhex(reply["ed25519_nonce"]),
+            bytes.fromhex(reply["ed25519_authentication_tag"]),
+            password, salt, iterations, username, key_type="ed25519"
+        )
+    except (ValueError, KeyError):
+        print("Could not unlock your keys -- please try logging in again.")
+        return False
+
+    session = {
+        "username": username.strip().lower(),
+        "session_token": session_token,
+        "x25519_private_key": x25519_private_key,
+        "ed25519_seed": ed25519_seed,
+        "sequence_number": 0,
+    }
+
+    logged_in_menu(session)
     return True
 
 # -----------------------------------------------------------------
 # Change Password
 # -----------------------------------------------------------------
 
-def change_password_menu(session_token):
+def change_password_menu(session):
+
     banner("5. CHANGE PASSWORD")
 
     old_password = getpass(
@@ -216,7 +207,8 @@ def change_password_menu(session_token):
             "old_password": old_password,
             "new_password": new_password,
         },
-        session_token=session_token
+        session_token=session["session_token"]
+
     )
 
     print("\n" + "-" * 65)
@@ -234,110 +226,113 @@ def change_password_menu(session_token):
         "success",
         False
     )
+
+
 # -----------------------------------------------------------------
-# Challenge
+# Challenge / Signing
 # -----------------------------------------------------------------
 
-def request_challenge(username):
-    reply = send_request(
-        "POST",
-        "/challenge",
-        {
-            "sender": username
-        }
-    )
+def sign_request(session, *parts):
 
-    if not reply.get("success", False):
-        print(
-            reply.get(
-                "message",
-                "Unable to obtain challenge"
-            )
-        )
-        return None
+    session["sequence_number"] += 1
+    sequence_number = session["sequence_number"]
+    timestamp = time.time()
 
+    message = b"".join(parts) + str(sequence_number).encode("utf-8") + str(timestamp).encode("utf-8")
+    signature = ed25519_sign(session["ed25519_seed"], message)
+
+    return signature, sequence_number, timestamp
+
+
+def get_challenge(session):
+    reply = send_request("POST", "/challenge", {"sender": session["username"]})
     return reply.get("challenge")
 
 
 # -----------------------------------------------------------------
-# Upload Transport
+# Upload
 # -----------------------------------------------------------------
 
-def send_protected_document(
-    username,
-    document_id,
-    revision_id,
-    protected_document,
-    sequence_number,
-):
-    # Get a fresh challenge from the server.
-    challenge = request_challenge(
-        username
-    )
+def upload_menu(session):
+    banner("1. UPLOAD DOCUMENT")
 
-    if challenge is None:
+    file_path = input("Path to the file to upload: ").strip()
+
+    try:
+        with open(file_path, "rb") as file:
+            file_bytes = file.read()
+    except OSError as error:
+        print(f"Could not read file: {error}")
         return False
 
-    # Build the request expected by the server.
-    request_body = {
-        "sender": username,
+    document_id = os.urandom(16)
+    revision_id = os.urandom(16)
+
+    # Set this to the initial version defined by our protocol.
+    document_version = INITIAL_DOCUMENT_VERSION
+
+    # Integer document creation time.
+    document_timestamp = int(time.time())
+
+    dmk = generate_document_key()
+
+    protected_document = protect_document(
+        document_key=dmk,
+        plaintext=file_bytes,
+        document_id=document_id,
+        document_version=document_version,
+        revision_id=revision_id,
+        document_timestamp=document_timestamp,
+        owner=session["username"],
+    )
+
+    session.setdefault(
+        "document_keys", {}
+    )[document_id.hex()] = dmk
+
+    challenge = get_challenge(session)
+    if challenge is None:
+        print("Could not obtain a challenge from the server.")
+        return False
+
+    signature, sequence_number, timestamp = sign_request(
+        session, document_id, revision_id, protected_document
+    )
+
+    reply = send_request("POST", "/documents", {
         "challenge": challenge,
         "sequence_number": sequence_number,
-        "timestamp": time.time(),
+        "timestamp": timestamp,
         "document_id": document_id.hex(),
         "revision_id": revision_id.hex(),
         "protected_document": protected_document.hex(),
-    }
-
-    # Send the protected document to the server.
-    reply = send_request(
-        "POST",
-        "/documents",
-        request_body
-    )
+        "signature": signature.hex()
+    }, session_token=session["session_token"])
 
     print("\n" + "-" * 65)
-
-    if reply.get("success", False):
-        print(
-            "Document stored successfully."
-        )
-
-        print(
-            "Document ID:",
-            reply.get("document_id")
-        )
-
-        print(
-            "Revision ID:",
-            reply.get("revision_id")
-        )
-
+    if reply.get("status") == "stored":
+        print("Document uploaded successfully (encrypted with AES-128-GCM).")
+        print("Document ID:", reply.get("document_id"))
+        print("Revision ID:", reply.get("revision_id"))
     else:
-        print(
-            reply.get(
-                "message",
-                "Unable to store document"
-            )
-        )
-
+        print(reply.get("error", reply.get("message", "Unable to upload document")))
     print("-" * 65)
 
-    return reply.get(
-        "success",
-        False
-    )
-#------------------------------------------------
-#list document 
-#----------------------------------------------------------
-def list_documents_menu(session_token):
+    return reply.get("status") == "stored"
+
+
+# -----------------------------------------------------------------
+# List documents
+# -----------------------------------------------------------------
+
+def list_documents_menu(session):
 
     banner("LIST DOCUMENTS")
 
     reply = send_request(
         "GET",
         "/documents",
-        session_token=session_token,
+        session_token=session["session_token"],
     )
 
     if not reply.get("success", False):
@@ -375,96 +370,121 @@ def list_documents_menu(session_token):
 
     print(LINE)
 
+
 # -----------------------------------------------------------------
-# Retrieve Transport
+# Retrieve
 # -----------------------------------------------------------------
 
-def retrieve_protected_document(
-    username,
-    document_id,
-    revision_id,
-    sequence_number,
-):
-    # Get a fresh challenge from the server.
-    challenge = request_challenge(
-        username
-    )
+def retrieve_menu(session):
+    banner("4. RETRIEVE DOCUMENT")
 
-    if challenge is None:
-        return None
+    document_id_hex = input(
+        "Document ID (hex): "
+    ).strip()
 
-    # Build freshness headers expected by the server.
-    headers = {
-        "X-Sender": username,
-        "X-Challenge": challenge,
-        "X-Sequence-Number": str(
-            sequence_number
-        ),
-        "X-Timestamp": str(
-            time.time()
-        ),
-    }
+    revision_id_hex = input(
+        "Revision ID (hex): "
+    ).strip()
 
-    # Build the document retrieval endpoint.
-    endpoint = (
-        "/documents/"
-        + document_id.hex()
-        + "/"
-        + revision_id.hex()
-    )
-
-    # Request the protected document.
-    reply = send_request(
-        "GET",
-        endpoint,
-        headers=headers
-    )
-
-    if not reply.get("success", False):
-        print(
-            reply.get(
-                "message",
-                "Unable to retrieve document"
-            )
-        )
-        return None
-
-    protected_document_hex = reply.get(
-        "protected_document"
-    )
-
-    if not isinstance(
-        protected_document_hex,
-        str
-    ):
-        print(
-            "Invalid document returned by server."
-        )
-        return None
-
-    # Convert hexadecimal data back to bytes.
     try:
-        protected_document = bytes.fromhex(
-            protected_document_hex
+        document_id = bytes.fromhex(
+            document_id_hex
+        )
+
+        revision_id = bytes.fromhex(
+            revision_id_hex
         )
 
     except ValueError:
         print(
-            "Invalid document returned by server."
+            "Invalid document ID or revision ID format."
         )
-        return None
+        return False
 
-    return protected_document
+    dmk = session.get(
+        "document_keys",
+        {}
+    ).get(document_id_hex)
 
+    if dmk is None:
+        print(
+            "You don't have the decryption key "
+            "for this document"
+        )
+        print(
+            "(it wasn't uploaded by you in this "
+            "session, and Share is not built yet)."
+        )
+        return False
+
+    challenge = get_challenge(session)
+
+    if challenge is None:
+        print(
+            "Could not obtain a challenge "
+            "from the server."
+        )
+        return False
+
+    signature, sequence_number, timestamp = sign_request(
+        session,
+        document_id,
+        revision_id
+    )
+
+    reply = send_request(
+        "GET",
+        f"/documents/{document_id_hex}/{revision_id_hex}",
+        session_token=session["session_token"],
+        extra_headers={
+            "X-Challenge": challenge,
+            "X-Sequence-Number": str(sequence_number),
+            "X-Timestamp": str(timestamp),
+            "X-Signature": signature.hex()
+        }
+    )
+
+    print("\n" + "-" * 65)
+
+    if "protected_document" in reply:
+
+        protected_document = bytes.fromhex(reply["protected_document"])
+
+        try:
+            opened_document = open_protected_document(document_key=dmk,protected_document=protected_document,)
+
+            file_bytes = opened_document["plaintext"]
+
+        except (ValueError, KeyError):
+            print("Document failed integrity/authenticity ""verification -- rejected.")
+            print("-" * 65)
+            return False
+
+        print(f"Document retrieved and decrypted "f"successfully ({len(file_bytes)} bytes).")
+
+        save_path = input("Save decrypted content to (path): ").strip()
+
+        try:
+            with open(save_path, "wb") as file:
+                file.write(file_bytes)
+
+            print(f"Saved to {save_path}")
+
+        except OSError as error:
+            print(f"Could not save file: {error}")
+
+    else:
+        print(reply.get("error",reply.get("message","Unable to retrieve document")))
+    print("-" * 65)
+
+    return "protected_document" in reply
 
 # -----------------------------------------------------------------
 # Logged-In Menu
 # -----------------------------------------------------------------
 
-def logged_in_menu(
-    username,
-    session_token
-):
+def logged_in_menu(session):
+    username = session["username"]
     while True:
         banner("SECUREVAULT CLIENT")
 
@@ -489,31 +509,19 @@ def logged_in_menu(
         ).strip()
 
         if choice == "1":
-            banner("1. UPLOAD DOCUMENT")
-
-            print(
-                "Upload Document will be added next."
-            )
-
+            upload_menu(session)
         elif choice == "2":
             banner("2. SHARE DOCUMENT")
-
-            print(
-                "Share Document will be added later."
-            )
+            print("Share Document will be added later.")
 
         elif choice == "3":
-            list_documents_menu(session_token)
+            list_documents_menu(session)
 
         elif choice == "4":
-            banner("4. RETRIEVE DOCUMENT")
-
-            print(
-                "Retrieve Document will be added next."
-            )
+             retrieve_menu(session)
 
         elif choice == "5":
-            change_password_menu(session_token)
+            change_password_menu(session)
 
         elif choice == "0":
             print(
