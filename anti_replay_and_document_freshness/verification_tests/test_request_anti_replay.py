@@ -2,7 +2,6 @@
 
 import anti_replay_and_document_freshness.request_anti_replay as replay
 
-
 def configure_test_state_file(tmp_path, monkeypatch):
     state_file = tmp_path / "replay_state.json"
     monkeypatch.setattr(replay, "STATE_FILE", str(state_file))
