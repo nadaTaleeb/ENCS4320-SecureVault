@@ -48,6 +48,7 @@ def store_protected_document(
     document_id: bytes,
     revision_id: bytes,
     protected_document: bytes,
+    owner
 ) -> bool:
     # Store an encrypted document without overwriting a revision.
 
@@ -71,12 +72,22 @@ def store_protected_document(
         # "xb" creates a new file and rejects an existing revision.
         with document_path.open("xb") as file:
             file.write(protected_document)
-
+            owner_path = document_path.with_suffix(".owner")  
+            owner_path.write_text(owner, encoding="utf-8")    
         return True
 
     except (OSError, FileExistsError):
         return False
 
+def get_document_owner(document_id, revision_id):
+    document_path = build_document_path(document_id=document_id, revision_id=revision_id)
+    if document_path is None:
+        return None
+    owner_path = document_path.with_suffix(".owner")
+    try:
+        return owner_path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
 
 def load_protected_document(
     document_id: bytes,
@@ -98,7 +109,7 @@ def load_protected_document(
     except OSError:
         return None
 
-def list_stored_documents():
+def list_stored_documents(owner=None):
     documents = []
 
     if not STORAGE_DIRECTORY.exists():
@@ -134,10 +145,10 @@ def list_stored_documents():
                 if len(revision_id) != REVISION_ID_BYTES:
                     continue
 
-                documents.append({
-                    "document_id": document_id.hex(),
-                    "revision_id": revision_id.hex(),
-                })
+                document_owner = get_document_owner(document_id, revision_id)
+                if owner is not None and document_owner != owner:
+                    continue
+                documents.append({"document_id": document_id.hex(), "revision_id": revision_id.hex(), "owner": document_owner})
 
     except OSError:
         return []

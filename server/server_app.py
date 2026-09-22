@@ -4,6 +4,7 @@ from flask import Flask, jsonify, request
 from credentials.signup import sign_up
 from credentials.login import login
 from credentials.change_password import change_password
+from public_key.ed25519 import verify as verify_signature
 
 from anti_replay_and_document_freshness.request_anti_replay import (
     CHALLENGE_EXPIRY_SECONDS,
@@ -17,7 +18,8 @@ from anti_replay_and_document_freshness.request_anti_replay import (
 from server.document_storage import (
     load_protected_document,
     store_protected_document,
-        list_stored_documents,
+    list_stored_documents,
+     get_document_owner,
 )
 
 def create_app() -> Flask:
@@ -41,9 +43,7 @@ def create_app() -> Flask:
     @app.post("/signup")
     def signup():
         # Read the JSON body sent by the client.
-        request_data = request.get_json(
-            silent=True
-        )
+        request_data = request.get_json(silent=True )
 
         if not isinstance(request_data, dict):
             return jsonify(
@@ -118,7 +118,7 @@ def create_app() -> Flask:
         sessions[session_token] = (
             normalized_username
         )
-
+        record = users[normalized_username]
         return jsonify(
             {
                 "success": True,
@@ -279,7 +279,7 @@ def create_app() -> Flask:
 
         username = sessions[session_token]
 
-        documents = list_stored_documents()
+        documents = list_stored_documents(owner=username)
 
         return jsonify({
             "success": True,
@@ -389,6 +389,7 @@ def create_app() -> Flask:
             document_id=document_id,
             revision_id=revision_id,
             protected_document=protected_document,
+            owner=sender
         )
         
         if not stored:
@@ -421,7 +422,14 @@ def create_app() -> Flask:
         document_id_hex: str,
         revision_id_hex: str,
     ):
-        sender = request.headers.get("X-Sender")
+        authorization = request.headers.get("Authorization", "")
+        if not authorization.startswith("Bearer "):
+            return jsonify({"error": "Unauthorized"}), 401
+        session_token = authorization[len("Bearer "):].strip()
+        if session_token not in sessions:
+            return jsonify({"error": "Unauthorized"}), 401
+        sender = sessions[session_token]
+
         challenge = request.headers.get("X-Challenge")
         sequence_number = request.headers.get(
             "X-Sequence-Number"
@@ -456,6 +464,28 @@ def create_app() -> Flask:
                     "error": "Document IDs must be valid hexadecimal data",
                 }
             ), 400
+
+
+        owner = get_document_owner(document_id, revision_id)
+        if owner is None or owner != sender:
+            return jsonify({"error": "Document revision not found"}), 404    
+
+        signature_hex = request.headers.get("X-Signature")
+        try:
+            signature = bytes.fromhex(signature_hex)
+        except (ValueError, TypeError):
+            return jsonify({"error": "Invalid request data"}), 400
+
+        signed_message = (
+            document_id + revision_id
+            + str(sequence_number).encode("utf-8")
+            + str(timestamp).encode("utf-8")
+        )
+        sender_public_key = users[sender].ed25519_public_key
+        if not verify_signature(sender_public_key, signed_message, signature):
+            return jsonify({"error": "Invalid signature"}), 401
+
+        
         if not check_challenge(
             sender=sender,
             challenge=challenge,

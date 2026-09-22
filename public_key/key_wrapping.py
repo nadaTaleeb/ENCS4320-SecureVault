@@ -1,5 +1,6 @@
 import sys
 import os
+from document_security.constants import AES_KEY_BYTES
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 import json
@@ -15,9 +16,8 @@ from document_security.GCM import gcm_encrypt, gcm_decrypt
 WRAP_INFO = b"SecureVault-v1-wrap"
 NONCE_LEN = 12
 TAG_LEN = 16
-KEY_LEN = 32
 MAX_WRAP_AGE_SECONDS = 300
-
+KEY_LEN = AES_KEY_BYTES
 
 # Sender side
 
@@ -153,7 +153,7 @@ def unwrap_content_key(
     except Exception:
         raise WrapError("AES-GCM authentication failed")
 
-    if len(content_key) != 32:
+    if len(content_key) != AES_KEY_BYTES:
         raise WrapError("decrypted content key has wrong length")
 
     return content_key
