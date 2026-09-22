@@ -1,0 +1,315 @@
+# Main entry point for the SecureVault server.
+
+from flask import Flask, jsonify, request
+
+from anti_replay_and_document_freshness.request_anti_replay import (
+    CHALLENGE_EXPIRY_SECONDS,
+    check_challenge,
+    check_freshness,
+    commit_sequence,
+    consume_challenge,
+    create_challenge,
+)
+
+from server.document_storage import (
+    load_protected_document,
+    store_protected_document,
+)
+
+def create_app() -> Flask:
+    # Create the Flask application.
+    app = Flask(__name__)
+
+    # Store active challenges temporarily in server memory.
+    challenges = {}
+
+    @app.get("/health")
+    def health_check():
+        # Confirm that the server is running.
+        return jsonify(
+            {
+                "status": "ok",
+                "service": "SecureVault Server",
+            }
+        ), 200
+
+    @app.post("/challenge")
+    def issue_challenge():
+        # Read the JSON body sent by the client.
+        request_data = request.get_json(
+            silent=True
+        )
+
+        if not isinstance(request_data, dict):
+            return jsonify(
+                {
+                    "error": "Request body must be JSON",
+                }
+            ), 400
+
+        sender = request_data.get("sender")
+
+        challenge = create_challenge(
+            sender=sender,
+            challenges=challenges,
+        )
+
+        if challenge is None:
+            return jsonify(
+                {
+                    "error": "A valid sender is required",
+                }
+            ), 400
+
+        return jsonify(
+            {
+                "sender": sender.strip().lower(),
+                "challenge": challenge,
+                "expires_in_seconds": (
+                    CHALLENGE_EXPIRY_SECONDS
+                ),
+            }
+        ), 201
+
+    @app.post("/documents")
+    def store_document():
+        # Read the JSON body sent by the client.
+        request_data = request.get_json(
+            silent=True
+        )
+
+        if not isinstance(request_data, dict):
+            return jsonify(
+                {
+                    "error": "Request body must be JSON",
+                }
+            ), 400
+
+        sender = request_data.get("sender")
+        challenge = request_data.get("challenge")
+        sequence_number = request_data.get("sequence_number")
+        timestamp = request_data.get("timestamp")   
+        document_id_hex = request_data.get(
+            "document_id"
+        )
+
+        revision_id_hex = request_data.get(
+            "revision_id"
+        )
+
+        protected_document_hex = request_data.get(
+            "protected_document"
+        )
+
+        if not all(
+            isinstance(value, str)
+            for value in (
+                document_id_hex,
+                revision_id_hex,
+                protected_document_hex,
+            )
+        ):
+            return jsonify(
+                {
+                    "error": "Missing or invalid document fields",
+                }
+            ), 400
+
+        try:
+            document_id = bytes.fromhex(
+                document_id_hex
+            )
+
+            revision_id = bytes.fromhex(
+                revision_id_hex
+            )
+
+            protected_document = bytes.fromhex(
+                protected_document_hex
+            )
+
+        except ValueError:
+            return jsonify(
+                {
+                    "error": "Document fields must contain valid hexadecimal data",
+                }
+            ), 400
+        
+        if not check_challenge(
+            sender=sender,
+            challenge=challenge,
+            challenges=challenges,
+        ):
+            return jsonify(
+                {
+                    "error": "Invalid or expired challenge",
+                }
+            ), 401
+
+        if not check_freshness(
+            sender=sender,
+            sequence_number=sequence_number,
+            timestamp=timestamp,
+        ):
+            return jsonify(
+                {
+                    "error": "Request is stale or replayed",
+                }
+            ), 409
+
+        if not consume_challenge(
+            sender=sender,
+            challenge=challenge,
+            challenges=challenges,
+        ):
+            return jsonify(
+                {
+                    "error": "Challenge could not be consumed",
+                }
+            ), 401
+
+        stored = store_protected_document(
+            document_id=document_id,
+            revision_id=revision_id,
+            protected_document=protected_document,
+        )
+        
+        if not stored:
+            return jsonify(
+                {
+                    "error": "Document could not be stored",
+                }
+            ), 409
+        
+        if not commit_sequence(
+            sender=sender,
+            sequence_number=sequence_number,
+        ):
+            return jsonify(
+                {
+                    "error": "Could not update replay state",
+                }
+            ), 500
+        
+        return jsonify(
+            {
+                "status": "stored",
+                "document_id": document_id_hex,
+                "revision_id": revision_id_hex,
+            }
+        ), 201
+
+    @app.get("/documents/<document_id_hex>/<revision_id_hex>")
+    def get_document(
+        document_id_hex: str,
+        revision_id_hex: str,
+    ):
+        sender = request.headers.get("X-Sender")
+        challenge = request.headers.get("X-Challenge")
+        sequence_number = request.headers.get(
+            "X-Sequence-Number"
+        )
+        timestamp = request.headers.get(
+            "X-Timestamp"
+        )
+        try:
+            sequence_number = int(sequence_number)
+            timestamp = float(timestamp)
+
+        except (TypeError, ValueError):
+            return jsonify(
+                {
+                    "error": "Invalid request freshness data",
+                }
+            ), 400
+
+        # Convert the hexadecimal IDs back to bytes.
+        try:
+            document_id = bytes.fromhex(
+                document_id_hex
+            )
+
+            revision_id = bytes.fromhex(
+                revision_id_hex
+            )
+
+        except ValueError:
+            return jsonify(
+                {
+                    "error": "Document IDs must be valid hexadecimal data",
+                }
+            ), 400
+        if not check_challenge(
+            sender=sender,
+            challenge=challenge,
+            challenges=challenges,
+        ):
+            return jsonify(
+                {
+                    "error": "Invalid or expired challenge",
+                }
+            ), 401
+
+        if not check_freshness(
+            sender=sender,
+            sequence_number=sequence_number,
+            timestamp=timestamp,
+        ):
+            return jsonify(
+                {
+                    "error": "Request is stale or replayed",
+                }
+            ), 409
+
+        if not consume_challenge(
+            sender=sender,
+            challenge=challenge,
+            challenges=challenges,
+        ):
+            return jsonify(
+                {
+                    "error": "Challenge could not be consumed",
+                }
+            ), 401
+        protected_document = load_protected_document(
+            document_id=document_id,
+            revision_id=revision_id,
+        )
+
+        if protected_document is None:
+            return jsonify(
+                {
+                    "error": "Document revision not found",
+                }
+            ), 404
+
+        if not commit_sequence(
+            sender=sender,
+            sequence_number=sequence_number,
+        ):
+            return jsonify(
+                {
+                    "error": "Could not update replay state",
+                }
+            ), 500
+        
+        return jsonify(
+            {
+                "document_id": document_id_hex,
+                "revision_id": revision_id_hex,
+                "protected_document": protected_document.hex(),
+            }
+        ), 200
+    
+    return app
+
+
+app = create_app()
+
+
+if __name__ == "__main__":
+    app.run(
+        host="127.0.0.1",
+        port=5000,
+        debug=False,
+    )
