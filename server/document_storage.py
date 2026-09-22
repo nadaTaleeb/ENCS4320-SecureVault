@@ -97,3 +97,49 @@ def load_protected_document(
 
     except OSError:
         return None
+
+def list_stored_documents():
+    documents = []
+
+    if not STORAGE_DIRECTORY.exists():
+        return documents
+
+    try:
+        for document_directory in STORAGE_DIRECTORY.iterdir():
+
+            if not document_directory.is_dir():
+                continue
+
+            try:
+                document_id = bytes.fromhex(
+                    document_directory.name
+                )
+            except ValueError:
+                continue
+
+            if len(document_id) != DOCUMENT_ID_BYTES:
+                continue
+
+            for document_file in document_directory.glob("*.bin"):
+
+                revision_hex = document_file.stem
+
+                try:
+                    revision_id = bytes.fromhex(
+                        revision_hex
+                    )
+                except ValueError:
+                    continue
+
+                if len(revision_id) != REVISION_ID_BYTES:
+                    continue
+
+                documents.append({
+                    "document_id": document_id.hex(),
+                    "revision_id": revision_id.hex(),
+                })
+
+    except OSError:
+        return []
+
+    return documents
