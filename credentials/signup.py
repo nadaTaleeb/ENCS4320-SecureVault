@@ -1,5 +1,7 @@
 import re
 import os
+import sys
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 from credentials.pbkdf2 import pbkdf2_hmac_sha256
 from credentials.salt import generate_salt
 from credentials.credentialRecord import CredentialRecord

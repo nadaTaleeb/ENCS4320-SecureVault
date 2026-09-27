@@ -1,6 +1,9 @@
 import pytest
+import sys
+import os
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from document_security.GCM import (
+from GCM import (
     build_ghash_input,
     build_j0,
     generate_nonce,
@@ -12,7 +15,7 @@ from document_security.GCM import (
     inc32,
     zero_pad_for_ghash,
 )
-from document_security.constants import GCM_NONCE_BYTES
+from constants import GCM_NONCE_BYTES
 
 
 def test_generate_nonce_returns_correct_size():

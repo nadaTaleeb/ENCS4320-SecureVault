@@ -55,8 +55,7 @@ def varification_code(pk_a,id_a,pk_b,id_b):
     h=sha256(min_pk+max_pk+min_id+max_id)
     value = int.from_bytes(h[:3], "big") >> 4   # top 20 bits
     value %= 1_000_000
-    s = f"{value:06d}"
-    return f"{s[:3]} {s[3:]}"
+    return f"{value:05x}"
 
 
 

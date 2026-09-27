@@ -1,6 +1,8 @@
 # Tests for request anti-replay protection.
-
-import anti_replay_and_document_freshness.request_anti_replay as replay
+import sys
+import os
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+import request_anti_replay as replay
 
 def configure_test_state_file(tmp_path, monkeypatch):
     state_file = tmp_path / "replay_state.json"

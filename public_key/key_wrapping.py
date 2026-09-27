@@ -2,9 +2,9 @@ import sys
 import os
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 import json
-from echd import x25519, generate_keypair as x_keygen
-from hkdf import hkdf
-from ed25519 import sign, verify
+from public_key.echd import x25519, generate_keypair as x_keygen
+from public_key.hkdf import hkdf
+from public_key.ed25519 import sign, verify
 from document_security.GCM import gcm_encrypt, gcm_decrypt
 
 
@@ -62,7 +62,7 @@ def wrap_content_key(
     if raw == b"\x00" * 32:
         raise ValueError("X25519 produced all-zero output")
     wrap_key = hkdf(raw, WRAP_KEY_LEN, salt=None, info=WRAP_INFO)
-
+    del(eph_priv)
     # 3. Encrypt the content key under the wrap key
     nonce = os.urandom(NONCE_LEN)
     aad = _aad_for(sender_id, recipient_id, document_id, timestamp)

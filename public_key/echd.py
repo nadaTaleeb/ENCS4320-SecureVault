@@ -1,5 +1,7 @@
+import os 
+import sys
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 from public_key.Curve25519 import x25519
-import os
 
 def generate_keypair():
     private_key = os.urandom(32)                     

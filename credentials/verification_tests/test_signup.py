@@ -1,5 +1,8 @@
-from credentials.signup import sign_up
-from credentials.private_key_protection import unwrap_private_key
+import sys
+import os
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+from signup import sign_up
+from private_key_protection import unwrap_private_key
 from public_key.Curve25519 import x25519
 from public_key.ed25519 import generate_keypair as generate_ed25519_public_key
 users = {}

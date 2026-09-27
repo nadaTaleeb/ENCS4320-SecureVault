@@ -290,132 +290,60 @@ def create_app() -> Flask:
     
     @app.post("/documents")
     def store_document():
-        # Read the JSON body sent by the client.
-        request_data = request.get_json(
-            silent=True
-        )
+        authorization = request.headers.get("Authorization", "")
+        if not authorization.startswith("Bearer "):
+            return jsonify({"error": "Unauthorized"}), 401
+        session_token = authorization[len("Bearer "):].strip()
+        if session_token not in sessions:
+            return jsonify({"error": "Unauthorized"}), 401
+        sender = sessions[session_token]   # derived from the authenticated session, never from the body
 
+        request_data = request.get_json(silent=True)
         if not isinstance(request_data, dict):
-            return jsonify(
-                {
-                    "error": "Request body must be JSON",
-                }
-            ), 400
+            return jsonify({"error": "Request body must be JSON"}), 400
 
-        sender = request_data.get("sender")
         challenge = request_data.get("challenge")
         sequence_number = request_data.get("sequence_number")
-        timestamp = request_data.get("timestamp")   
-        document_id_hex = request_data.get(
-            "document_id"
-        )
+        timestamp = request_data.get("timestamp")
+        document_id_hex = request_data.get("document_id")
+        revision_id_hex = request_data.get("revision_id")
+        protected_document_hex = request_data.get("protected_document")
+        signature_hex = request_data.get("signature")
 
-        revision_id_hex = request_data.get(
-            "revision_id"
-        )
-
-        protected_document_hex = request_data.get(
-            "protected_document"
-        )
-
-        if not all(
-            isinstance(value, str)
-            for value in (
-                document_id_hex,
-                revision_id_hex,
-                protected_document_hex,
-            )
-        ):
-            return jsonify(
-                {
-                    "error": "Missing or invalid document fields",
-                }
-            ), 400
+        if not all(isinstance(v, str) for v in (document_id_hex, revision_id_hex, protected_document_hex, signature_hex)):
+            return jsonify({"error": "Missing or invalid document fields"}), 400
 
         try:
-            document_id = bytes.fromhex(
-                document_id_hex
-            )
-
-            revision_id = bytes.fromhex(
-                revision_id_hex
-            )
-
-            protected_document = bytes.fromhex(
-                protected_document_hex
-            )
-
+            document_id = bytes.fromhex(document_id_hex)
+            revision_id = bytes.fromhex(revision_id_hex)
+            protected_document = bytes.fromhex(protected_document_hex)
+            signature = bytes.fromhex(signature_hex)
         except ValueError:
-            return jsonify(
-                {
-                    "error": "Document fields must contain valid hexadecimal data",
-                }
-            ), 400
-        
-        if not check_challenge(
-            sender=sender,
-            challenge=challenge,
-            challenges=challenges,
-        ):
-            return jsonify(
-                {
-                    "error": "Invalid or expired challenge",
-                }
-            ), 401
+            return jsonify({"error": "Document fields must contain valid hexadecimal data"}), 400
 
-        if not check_freshness(
-            sender=sender,
-            sequence_number=sequence_number,
-            timestamp=timestamp,
-        ):
-            return jsonify(
-                {
-                    "error": "Request is stale or replayed",
-                }
-            ), 409
+        if not check_challenge(sender=sender, challenge=challenge, challenges=challenges):
+            return jsonify({"error": "Invalid or expired challenge"}), 401
+        if not check_freshness(sender=sender, sequence_number=sequence_number, timestamp=timestamp):
+            return jsonify({"error": "Request is stale or replayed"}), 409
 
-        if not consume_challenge(
-            sender=sender,
-            challenge=challenge,
-            challenges=challenges,
-        ):
-            return jsonify(
-                {
-                    "error": "Challenge could not be consumed",
-                }
-            ), 401
+        signed_message = (
+            document_id + revision_id + protected_document
+            + str(sequence_number).encode("utf-8") + str(timestamp).encode("utf-8"))
+        sender_public_key = users[sender].ed25519_public_key
+        if not verify_signature(sender_public_key, signed_message, signature):
+            return jsonify({"error": "Invalid signature"}), 401
+
+        if not consume_challenge(sender=sender, challenge=challenge, challenges=challenges):
+            return jsonify({"error": "Challenge could not be consumed"}), 401
 
         stored = store_protected_document(
-            document_id=document_id,
-            revision_id=revision_id,
-            protected_document=protected_document,
-            owner=sender
-        )
-        
+            document_id=document_id, revision_id=revision_id,
+            protected_document=protected_document, owner=sender,)
         if not stored:
-            return jsonify(
-                {
-                    "error": "Document could not be stored",
-                }
-            ), 409
-        
-        if not commit_sequence(
-            sender=sender,
-            sequence_number=sequence_number,
-        ):
-            return jsonify(
-                {
-                    "error": "Could not update replay state",
-                }
-            ), 500
-        
-        return jsonify(
-            {
-                "status": "stored",
-                "document_id": document_id_hex,
-                "revision_id": revision_id_hex,
-            }
-        ), 201
+            return jsonify({"error": "Document could not be stored"}), 409
+        if not commit_sequence(sender=sender, sequence_number=sequence_number):
+            return jsonify({"error": "Could not update replay state"}), 500
+        return jsonify({"status": "stored", "document_id": document_id_hex, "revision_id": revision_id_hex}), 201
 
     @app.get("/documents/<document_id_hex>/<revision_id_hex>")
     def get_document(
@@ -467,8 +395,9 @@ def create_app() -> Flask:
 
 
         owner = get_document_owner(document_id, revision_id)
-        if owner is None or owner != sender:
-            return jsonify({"error": "Document revision not found"}), 404    
+        has_share = (sender, document_id_hex, revision_id_hex) in shares
+        if owner is None or (owner != sender and not has_share):
+            return jsonify({"error": "Document revision not found"}), 404
 
         signature_hex = request.headers.get("X-Signature")
         try:
@@ -547,9 +476,64 @@ def create_app() -> Flask:
                 "protected_document": protected_document.hex(),
             }
         ), 200
-    
-    return app
+    @app.get("/users/<username>/public_key")
+    def get_public_key(username):
+        normalized = username.strip().lower()
+        record = users.get(normalized)
+        if record is None:
+            return jsonify({"error": "User not found"}), 404
+        return jsonify({
+            "username": normalized,
+            "x25519_public_key": record.x25519_public_key.hex(),
+            "ed25519_public_key": record.ed25519_public_key.hex(),
+        }), 200
+    shares = {}  # {(recipient, document_id_hex, revision_id_hex): wrap_object_dict}
 
+    @app.post("/shares")
+    def create_share():
+        authorization = request.headers.get("Authorization", "")
+        if not authorization.startswith("Bearer "):
+            return jsonify({"error": "Unauthorized"}), 401
+        session_token = authorization[len("Bearer "):].strip()
+        if session_token not in sessions:
+            return jsonify({"error": "Unauthorized"}), 401
+        sender = sessions[session_token]
+
+        request_data = request.get_json(silent=True)
+        if not isinstance(request_data, dict):
+            return jsonify({"error": "Request body must be JSON"}), 400
+
+        recipient = request_data.get("recipient")
+        document_id_hex = request_data.get("document_id")
+        revision_id_hex = request_data.get("revision_id")
+        wrap = request_data.get("wrap")  # the dict from your ephemeral-ECDH wrap code
+
+        if recipient not in users:
+            return jsonify({"error": "Recipient does not exist"}), 404
+        if not isinstance(wrap, dict) or "signature" not in wrap:
+            return jsonify({"error": "Missing or invalid wrap object"}), 400
+        if wrap.get("sender") != sender:
+            return jsonify({"error": "Wrap object sender does not match authenticated session"}), 401
+
+        shares[(recipient, document_id_hex, revision_id_hex)] = wrap
+        return jsonify({"status": "shared"}), 201
+
+
+    @app.get("/shares/<document_id_hex>/<revision_id_hex>")
+    def get_share(document_id_hex, revision_id_hex):
+        authorization = request.headers.get("Authorization", "")
+        if not authorization.startswith("Bearer "):
+            return jsonify({"error": "Unauthorized"}), 401
+        session_token = authorization[len("Bearer "):].strip()
+        if session_token not in sessions:
+            return jsonify({"error": "Unauthorized"}), 401
+        recipient = sessions[session_token]
+
+        wrap = shares.get((recipient, document_id_hex, revision_id_hex))
+        if wrap is None:
+            return jsonify({"error": "No share found for this document"}), 404
+        return jsonify({"wrap": wrap}), 200
+    return app
 
 app = create_app()
 

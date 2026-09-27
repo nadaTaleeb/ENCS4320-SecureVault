@@ -44,39 +44,22 @@ def build_document_path(
     )
 
 
-def store_protected_document(
-    document_id: bytes,
-    revision_id: bytes,
-    protected_document: bytes,
-    owner
-) -> bool:
-    # Store an encrypted document without overwriting a revision.
-
-    if not isinstance(protected_document, bytes):
+def store_protected_document(document_id, revision_id, protected_document, owner) -> bool:
+    if not isinstance(protected_document, bytes) or not isinstance(owner, str):
         return False
 
-    document_path = build_document_path(
-        document_id=document_id,
-        revision_id=revision_id,
-    )
-
+    document_path = build_document_path(document_id=document_id, revision_id=revision_id)
     if document_path is None:
         return False
 
     try:
-        document_path.parent.mkdir(
-            parents=True,
-            exist_ok=True,
-        )
-
-        # "xb" creates a new file and rejects an existing revision.
+        document_path.parent.mkdir(parents=True, exist_ok=True)
         with document_path.open("xb") as file:
             file.write(protected_document)
-            owner_path = document_path.with_suffix(".owner")  
-            owner_path.write_text(owner, encoding="utf-8")    
+        document_path.with_suffix(".owner").write_text(owner, encoding="utf-8")
         return True
-
-    except (OSError, FileExistsError):
+    except (OSError, FileExistsError, TypeError):
+        document_path.unlink(missing_ok=True)  # clean up a partial .bin if the owner write failed
         return False
 
 def get_document_owner(document_id, revision_id):
