@@ -574,7 +574,6 @@ def create_app() -> Flask:
         if wrap is None:
             return jsonify({"error": "No share found for this document"}), 404
         return jsonify({"wrap": wrap}), 200
-    return app
 
     @app.get("/shares")
     def list_shares():
@@ -602,7 +601,8 @@ def create_app() -> Flask:
                 })
 
         return jsonify({"shared_documents": shared_documents}), 200
-
+        
+    return app
 
 app = create_app()
 
