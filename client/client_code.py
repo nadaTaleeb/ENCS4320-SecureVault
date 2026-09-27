@@ -49,7 +49,7 @@ def send_request(method,endpoint,json_body=None,session_token=None,headers=None,
         headers.update(extra_headers) 
 
     try:
-        response = requests.request(method,url,json=json_body,headers=headers,timeout=10  )
+        response = requests.request(method,url,json=json_body,headers=headers,timeout=60  )
 
     except requests.exceptions.RequestException:
         return {
@@ -169,9 +169,11 @@ def login_menu():
             bytes.fromhex(reply["ed25519_authentication_tag"]),
             password, salt, iterations, username, key_type="ed25519"
         )
-    except (ValueError, KeyError):
+    except (ValueError, KeyError) as e:
+        print("DEBUG - key unlock error:", e)
         print("Could not unlock your keys -- please try logging in again.")
         return False
+        
 
     session = {
     "username": username.strip().lower(),
@@ -255,11 +257,24 @@ def sign_request(session, *parts):
 
     return signature, sequence_number, timestamp
 
-
 def get_challenge(session):
-    reply = send_request("POST", "/challenge", {"sender": session["username"]})
-    return reply.get("challenge")
+    reply = send_request(
+        "POST",
+        "/challenge",
+        session_token=session["session_token"]
+    )
 
+    challenge = reply.get("challenge")
+    last_sequence = reply.get("last_sequence")
+
+    if challenge is None:
+        return None
+
+    if type(last_sequence) == int:
+        if last_sequence > session["sequence_number"]:
+            session["sequence_number"] = last_sequence
+
+    return challenge
 
 # -----------------------------------------------------------------
 # Upload
@@ -393,6 +408,9 @@ def get_public_key(session, peer_username):
         "ed25519": bytes.fromhex(reply["ed25519_public_key"]),
     }
 
+# -----------------------------------------------------------------
+# Verify User 
+# -----------------------------------------------------------------
 
 def verify_or_check_peer(session, peer_username, peer_x25519_pub):
     trust_store = session.setdefault("trusted_peers", memory())
@@ -419,9 +437,39 @@ def verify_or_check_peer(session, peer_username, peer_x25519_pub):
         print("Verification failed or declined -- aborting.")
         return False
 
-    trust_store.store(peer_username, peer_x25519_pub, code)
+    trust_store.value(peer_username, peer_x25519_pub, code)
     return True
 
+
+# -----------------------------------------------------------------
+# Verify User menu 
+# -----------------------------------------------------------------
+
+def verify_user_menu(session):
+    banner("7. VERIFY USER")
+
+    peer_username = input(
+        "Username to verify: "
+    ).strip().lower()
+
+    if peer_username == session["username"]:
+        print("You cannot verify your own account.")
+        return False
+
+    peer_keys = get_public_key(
+        session,
+        peer_username
+    )
+
+    if peer_keys is None:
+        print("Could not find that user.")
+        return False
+
+    return verify_or_check_peer(
+        session,
+        peer_username,
+        peer_keys["x25519"]
+    )
 
 def share_menu(session):
     banner("2. SHARE DOCUMENT")
@@ -450,7 +498,7 @@ def share_menu(session):
     wrap_key = hkdf(raw, WRAP_KEY_LEN, salt=None, info=WRAP_INFO)
 
     nonce = os.urandom(NONCE_LEN)
-    document_id = bytes.fromhex(document_id_hex)
+    document_id = document_id_hex
     timestamp = int(time.time())
     aad = _aad_for(session["username"], peer_username, document_id, timestamp)
     ct, tag = gcm_encrypt(wrap_key, nonce, dmk, aad)
@@ -480,44 +528,177 @@ def share_menu(session):
           else reply.get("error", "Unable to share document"))
     print("-" * 65)
     return reply.get("status") == "shared"
-def retrieve_shared_menu(session):
-    banner("RETRIEVE SHARED DOCUMENT")
-    document_id_hex = input("Document ID (hex): ").strip()
-    revision_id_hex = input("Revision ID (hex): ").strip()
 
-    reply = send_request("GET", f"/shares/{document_id_hex}/{revision_id_hex}",
-                          session_token=session["session_token"])
+def retrieve_shared_menu(session):
+    banner("6. RETRIEVE SHARED DOCUMENT")
+
+    # Get all documents shared with the logged-in user.
+    reply = send_request(
+        "GET",
+        "/shares",
+        session_token=session["session_token"]
+    )
+
+    shared_documents = reply.get(
+        "shared_documents",
+        []
+    )
+
+    # If nobody has shared a document with this user.
+    if len(shared_documents) == 0:
+        print("\n" + "-" * 65)
+        print("No documents have been shared with you.")
+        print("-" * 65)
+        return False
+
+    print("\nDocuments shared with you:")
+    print("-" * 65)
+
+    number = 1
+
+    for document in shared_documents:
+        print(str(number) + ")")
+        print("   From:", document["sender"])
+        print("   Document ID:", document["document_id"])
+        print("   Revision ID:", document["revision_id"])
+        print()
+        number += 1
+
+    print("-" * 65)
+
+    choice = input(
+        "Select document number: "
+    ).strip()
+
+    try:
+        choice = int(choice)
+    except ValueError:
+        print("Invalid selection.")
+        return False
+
+    if choice < 1 or choice > len(shared_documents):
+        print("Invalid selection.")
+        return False
+
+    selected_document = shared_documents[
+        choice - 1
+    ]
+
+    document_id_hex = selected_document[
+        "document_id"
+    ]
+
+    revision_id_hex = selected_document[
+        "revision_id"
+    ]
+
+    # Get the selected share object from the server.
+    reply = send_request(
+        "GET",
+        f"/shares/{document_id_hex}/{revision_id_hex}",
+        session_token=session["session_token"]
+    )
+
     wrap = reply.get("wrap")
+
     if wrap is None:
         print("No share found for this document.")
         return False
 
     sender_username = wrap["sender"]
-    sender_keys = get_public_key(session, sender_username)
+
+    # Get the sender's public keys.
+    sender_keys = get_public_key(
+        session,
+        sender_username
+    )
+
     if sender_keys is None:
         print("Could not find the sender's public key.")
         return False
 
-    if not verify_or_check_peer(session, sender_username, sender_keys["x25519"]):
+    # Verify or check the sender's trusted public key.
+    if not verify_or_check_peer(
+        session,
+        sender_username,
+        sender_keys["x25519"]
+    ):
         return False
 
-    msg = canonical_bytes({k: v for k, v in wrap.items() if k != "signature"})
-    if not ed25519_verify(sender_keys["ed25519"], msg, bytes.fromhex(wrap["signature"])):
-        print("Wrap object signature verification FAILED -- rejecting.")
+    # Verify the sender's signature on the wrap object.
+    msg = canonical_bytes(
+        {
+            k: v
+            for k, v in wrap.items()
+            if k != "signature"
+        }
+    )
+
+    if not ed25519_verify(
+        sender_keys["ed25519"],
+        msg,
+        bytes.fromhex(wrap["signature"])
+    ):
+        print(
+            "Wrap object signature verification FAILED -- rejecting."
+        )
         return False
 
-    raw = x25519(session["x25519_private_key"], bytes.fromhex(wrap["eph_pub"]))
-    wrap_key = hkdf(raw, WRAP_KEY_LEN, salt=None, info=WRAP_INFO)
-    aad = _aad_for(wrap["sender"], wrap["recipient"], bytes.fromhex(wrap["document"]), wrap["timestamp"])
+    # Use X25519 to derive the shared secret.
+    raw = x25519(
+        session["x25519_private_key"],
+        bytes.fromhex(wrap["eph_pub"])
+    )
+
+    if raw == b"\x00" * 32:
+        print(
+            "Key agreement produced an invalid result -- rejecting."
+        )
+        return False
+
+    # Derive the AES wrapping key.
+    wrap_key = hkdf(
+        raw,
+        WRAP_KEY_LEN,
+        salt=None,
+        info=WRAP_INFO
+    )
+
+    # Rebuild the same AAD used by the sender.
+    aad = _aad_for(
+        wrap["sender"],
+        wrap["recipient"],
+        wrap["document"],
+        wrap["timestamp"]
+    )
+
+    # Decrypt the document key.
     try:
-        dmk = gcm_decrypt(wrap_key, bytes.fromhex(wrap["nonce"]),
-                           bytes.fromhex(wrap["ct"]), bytes.fromhex(wrap["tag"]), aad)
+        dmk = gcm_decrypt(
+            wrap_key,
+            bytes.fromhex(wrap["nonce"]),
+            bytes.fromhex(wrap["ct"]),
+            bytes.fromhex(wrap["tag"]),
+            aad
+        )
+
     except ValueError:
-        print("Failed to unwrap document key -- rejecting.")
+        print(
+            "Failed to unwrap document key -- rejecting."
+        )
         return False
 
-    session.setdefault("document_keys", {})[document_id_hex] = dmk
-    print("Share verified and document key unwrapped. Use Retrieve Document now.")
+    # Save the document key in this client session.
+    session.setdefault(
+        "document_keys",
+        {}
+    )[document_id_hex] = dmk
+
+    print("\n" + "-" * 65)
+    print("Share verified and document key unwrapped successfully.")
+    print("You can now use Retrieve Document to open the document.")
+    print("-" * 65)
+
     return True
 # -----------------------------------------------------------------
 # Retrieve
@@ -648,6 +829,7 @@ def logged_in_menu(session):
         print("  4) Retrieve Document")
         print("  5) Change Password")
         print("  6) Retrieve Shared Document")
+        print("  7) Verify User")
 
         print("-" * 65)
         print("  0) Logout")
@@ -671,6 +853,8 @@ def logged_in_menu(session):
             change_password_menu(session)
         elif choice == "6":
             retrieve_shared_menu(session)
+        elif choice == "7":
+            verify_user_menu(session)
 
         elif choice == "0":
             print(
