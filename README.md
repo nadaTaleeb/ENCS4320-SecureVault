@@ -60,13 +60,11 @@ Run the following commands from the project root.
 
 Create a virtual environment and install dependencies:
 
+    
     python -m venv .venv
-    .\.venv\Scripts\python.exe -m pip install flask requests pytest cryptography
-    pip install requests
-    install cryptography
-    install ed25519
-    python -m pip install pytest
-Start the server:
+
+    .\.venv\Scripts\python.exe -m pip install flask requests pytest cryptography ed25519
+    Start the server:
 
     .\.venv\Scripts\python.exe -m server.server_app
 
