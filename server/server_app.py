@@ -13,6 +13,7 @@ from anti_replay_and_document_freshness.request_anti_replay import (
     commit_sequence,
     consume_challenge,
     create_challenge,
+    get_last_seen,
 )
 
 from server.document_storage import (
@@ -119,11 +120,35 @@ def create_app() -> Flask:
             normalized_username
         )
         record = users[normalized_username]
+        # return jsonify(
+        #     {
+        #         "success": True,
+        #         "message": message,
+        #         "session_token": session_token,
+        #     }
+        # ), 200
         return jsonify(
             {
                 "success": True,
                 "message": message,
                 "session_token": session_token,
+
+                "salt": record.salt.hex(),
+                "iterations": record.iterations,
+
+                "x25519_public_key": record.x25519_public_key.hex(),
+                "encrypted_x25519_private_key":
+                    record.encrypted_x25519_private_key.hex(),
+                "x25519_nonce": record.x25519_nonce.hex(),
+                "x25519_authentication_tag":
+                    record.x25519_authentication_tag.hex(),
+
+                "ed25519_public_key": record.ed25519_public_key.hex(),
+                "encrypted_ed25519_seed":
+                    record.encrypted_ed25519_seed.hex(),
+                "ed25519_nonce": record.ed25519_nonce.hex(),
+                "ed25519_authentication_tag":
+                    record.ed25519_authentication_tag.hex(),
             }
         ), 200
 
@@ -219,19 +244,31 @@ def create_app() -> Flask:
 
     @app.post("/challenge")
     def issue_challenge():
-        # Read the JSON body sent by the client.
-        request_data = request.get_json(
-            silent=True
+
+        authorization = request.headers.get(
+            "Authorization",
+            ""
         )
 
-        if not isinstance(request_data, dict):
+        if not authorization.startswith("Bearer "):
             return jsonify(
                 {
-                    "error": "Request body must be JSON",
+                    "error": "Unauthorized"
                 }
-            ), 400
+            ), 401
 
-        sender = request_data.get("sender")
+        session_token = authorization[
+            len("Bearer "):
+        ].strip()
+
+        if session_token not in sessions:
+            return jsonify(
+                {
+                    "error": "Unauthorized"
+                }
+            ), 401
+
+        sender = sessions[session_token]
 
         challenge = create_challenge(
             sender=sender,
@@ -241,17 +278,21 @@ def create_app() -> Flask:
         if challenge is None:
             return jsonify(
                 {
-                    "error": "A valid sender is required",
+                    "error": "Unable to create challenge"
                 }
             ), 400
 
+        last_sequence = get_last_seen(sender)
+
+        if last_sequence is None:
+            last_sequence = 0
+
         return jsonify(
             {
-                "sender": sender.strip().lower(),
+                "sender": sender,
                 "challenge": challenge,
-                "expires_in_seconds": (
-                    CHALLENGE_EXPIRY_SECONDS
-                ),
+                "expires_in_seconds": CHALLENGE_EXPIRY_SECONDS,
+                "last_sequence": last_sequence,
             }
         ), 201
 
@@ -534,6 +575,34 @@ def create_app() -> Flask:
             return jsonify({"error": "No share found for this document"}), 404
         return jsonify({"wrap": wrap}), 200
     return app
+
+    @app.get("/shares")
+    def list_shares():
+        authorization = request.headers.get("Authorization", "")
+
+        if not authorization.startswith("Bearer "):
+            return jsonify({"error": "Unauthorized"}), 401
+
+        session_token = authorization[len("Bearer "):].strip()
+
+        if session_token not in sessions:
+            return jsonify({"error": "Unauthorized"}), 401
+
+        recipient = sessions[session_token]
+        shared_documents = []
+
+        for key, wrap in shares.items():
+            share_recipient, document_id_hex, revision_id_hex = key
+
+            if share_recipient == recipient:
+                shared_documents.append({
+                    "sender": wrap.get("sender"),
+                    "document_id": document_id_hex,
+                    "revision_id": revision_id_hex
+                })
+
+        return jsonify({"shared_documents": shared_documents}), 200
+
 
 app = create_app()
 
