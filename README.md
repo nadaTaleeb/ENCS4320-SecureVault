@@ -92,7 +92,6 @@ For a manual ciphertext-tampering demonstration, upload a sample document, modif
 - Nora Nateel
 - Hala Sarsour
 - Nada Taleeb
-- Dr. Ahmad Shawahneh
 
 ## Instructor
 
